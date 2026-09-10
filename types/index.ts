@@ -31,6 +31,12 @@ declare global {
     interface SessionExtended extends Session {
         confirmed: boolean;
         professional: Professional;
+        linked_user?: {
+            id: number;
+            first_name: string | null;
+            last_name: string | null;
+            email: string;
+        } | null;
     }
 
     interface User {

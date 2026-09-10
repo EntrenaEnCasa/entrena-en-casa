@@ -4,6 +4,11 @@ interface FlowTransaction {
     plan_id: number;
     user_id: number;
     flowOrder: number;
+    duplaBeneficiary?: {
+        user_id: number;
+        email: string;
+        created: boolean;
+    } | null;
 }
 
 export const usePaymentStore = defineStore(
