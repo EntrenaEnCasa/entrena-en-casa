@@ -93,9 +93,24 @@
 </template>
 <script setup lang="ts">
 import { usePaymentStore } from "~/stores/PaymentStore";
+import { useToast } from "vue-toastification";
+
+const toast = useToast();
+const config = useRuntimeConfig();
 
 interface PaymentStatusResponse extends APIResponse {
     response: Payment;
+}
+
+interface PlanResponse {
+    success: boolean;
+    message: string;
+    plan?: {
+        credit_quantity: number;
+        format_credit: "Individual" | "Dupla" | "Grupal";
+        credit_type: "PP" | "PO" | "GP" | "GO";
+        expiration_time: string;
+    };
 }
 
 interface Payment {
@@ -107,6 +122,13 @@ interface Payment {
 }
 
 const paymentStore = usePaymentStore();
+const { data: planData } = await useFetch<PlanResponse>(
+    `${config.public.apiBase}/user/plans/${paymentStore.flowTransaction?.plan_id}`,
+    {
+        method: "GET",
+        lazy: true,
+    },
+);
 
 const { data, error, pending } = await useFetch<PaymentStatusResponse>(
     "/api/payment/paymentStatus",
@@ -145,4 +167,75 @@ const goToWhatsapp = async () => {
         },
     );
 };
+
+const sendDuplaEmail = async () => {
+    const beneficiary = paymentStore.flowTransaction?.duplaBeneficiary;
+    if (!beneficiary || !planData.value?.plan) return;
+
+    const senderEmail = userStore.user?.email || beneficiary.email;
+    const senderName = userStore.user?.email || senderEmail;
+
+    const response = await $fetch<{ success: boolean; message?: string }>(
+        "/api/dupla/add-user/send-new-user-email",
+        {
+            method: "POST",
+            body: {
+                sender_name: senderName,
+                sender_email: senderEmail,
+                recipient_email: beneficiary.email,
+                credit_quantity: planData.value.plan.credit_quantity,
+                format: getFormatLabel(planData.value.plan.credit_type, planData.value.plan.format_credit),
+                modality: getModalityLabel(planData.value.plan.credit_type),
+                expiration_date: planData.value.plan.expiration_time,
+                has_account: !beneficiary.created,
+            },
+        },
+    );
+
+    if (!response.success) {
+        toast.error(response.message || "No se pudo enviar el correo del beneficiario");
+    }
+};
+
+const deleteCreatedDuplaUser = async () => {
+    const beneficiary = paymentStore.flowTransaction?.duplaBeneficiary;
+    if (!beneficiary?.created) return;
+
+    await $fetch("/api/gift/abort-gift/delete-student", {
+        method: "POST",
+        body: {
+            user_id: beneficiary.user_id,
+        },
+    });
+};
+
+const getFormatLabel = (creditType: string, creditFormat: string) => {
+    if (creditType === "PP" && creditFormat === "Dupla") return "Personalizado Presencial Dupla";
+    if (creditType === "PP") return "Personalizado Presencial";
+    if (creditType === "GP") return "Grupal Presencial";
+    if (creditType === "PO" && creditFormat === "Dupla") return "Personalizado Online Dupla";
+    if (creditType === "PO") return "Personalizado Online";
+    if (creditType === "GO") return "Grupal Online";
+    return "";
+};
+
+const getModalityLabel = (creditType: string) => {
+    return creditType === "PO" || creditType === "GO" ? "Online" : "Presencial";
+};
+
+watch(
+    () => data.value?.response.status,
+    async (status) => {
+        if (status === 2) {
+            await sendDuplaEmail();
+            paymentStore.setFlowTransaction(null);
+        }
+
+        if (status === 3 || status === 4) {
+            await deleteCreatedDuplaUser();
+            paymentStore.setFlowTransaction(null);
+        }
+    },
+    { immediate: true },
+);
 </script>
