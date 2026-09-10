@@ -120,6 +120,9 @@
                                             </div>
                                         </div>
                                     </div>
+                                    <p class="mt-2 w-full text-left text-xs text-gray-500">
+                                        Si no existe, escribe un correo válido y se creará la cuenta automáticamente.
+                                    </p>
                                 </div>
                             </form>
                             <div v-show="selectedPlan !== 0">
@@ -270,6 +273,7 @@
 const modal = ref<Modal | null>(null);
 import { useToast } from "vue-toastification";
 const toast = useToast();
+const userStore = useUserStore();
 
 interface PlansResponse extends APIResponse {
     plans: Plan[];
@@ -306,6 +310,7 @@ const searchLoading = ref<boolean>(false);
 const searchResults = ref<Student[]>([]);
 const secondStudent = ref<Student | null>(null);
 let searchTimeout: NodeJS.Timeout | null = null;
+const createDuplaUserLoading = ref(false);
 
 const props = defineProps<{
     student: Student | null;
@@ -370,6 +375,110 @@ const removeSecondStudent = () => {
     secondStudent.value = null;
 };
 
+const isValidEmail = (value: string) => {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim().toLowerCase());
+};
+
+const getFormatLabel = (creditType: string, creditFormat: string) => {
+    if (creditType === "PP" && creditFormat === "Dupla") return "Personalizado Presencial Dupla";
+    if (creditType === "PP") return "Personalizado Presencial";
+    if (creditType === "GP") return "Grupal Presencial";
+    if (creditType === "PO" && creditFormat === "Dupla") return "Personalizado Online Dupla";
+    if (creditType === "PO") return "Personalizado Online";
+    if (creditType === "GO") return "Grupal Online";
+    return "";
+};
+
+const getModalityLabel = (creditType: string) => {
+    return creditType === "PO" || creditType === "GO" ? "Online" : "Presencial";
+};
+
+const getExpirationDate = (days: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    return date.toISOString().split("T")[0];
+};
+
+const createDuplaUserIfNeeded = async () => {
+    const email = searchTerm.value.trim().toLowerCase();
+
+    if (secondStudent.value) {
+        return {
+            user_id: secondStudent.value.user_id,
+            email: secondStudent.value.email,
+            created: false,
+        };
+    }
+
+    const exactMatch = searchResults.value.find(
+        (student) => student.email.toLowerCase() === email,
+    );
+
+    if (exactMatch) {
+        secondStudent.value = exactMatch;
+        return {
+            user_id: exactMatch.user_id,
+            email: exactMatch.email,
+            created: false,
+        };
+    }
+
+    if (!isValidEmail(email)) {
+        throw new Error("Debes ingresar un correo electrónico válido para el segundo estudiante");
+    }
+
+    const signupResponse = await $fetch<{
+        success: boolean;
+        message: string;
+        created?: boolean;
+        user_id?: number;
+        email?: string;
+    }>(`${runtimeConfig.public.nuxtApiBase}/api/dupla/add-user/sign-up`, {
+        method: "POST",
+        body: {
+            email,
+            region: props.student?.region,
+        },
+    });
+
+    if (!signupResponse.success || !signupResponse.user_id || !signupResponse.email) {
+        throw new Error(signupResponse.message || "No se pudo crear el usuario de dupla");
+    }
+
+    secondStudent.value = {
+        user_id: signupResponse.user_id,
+        first_name: null,
+        last_name: null,
+        email: signupResponse.email,
+        enabled: true,
+        region: props.student?.region ?? 0,
+    };
+
+    return {
+        user_id: signupResponse.user_id,
+        email: signupResponse.email,
+        created: Boolean(signupResponse.created),
+    };
+};
+
+const sendDuplaUserEmail = async (recipientEmail: string, created: boolean) => {
+    if (!selectedPlanData.value) return;
+
+    await $fetch(`${runtimeConfig.public.nuxtApiBase}/api/dupla/add-user/send-new-user-email`, {
+        method: "POST",
+        body: {
+            sender_name: userStore.user?.email || "Administrador Entrena en Casa",
+            sender_email: userStore.user?.email || "noreply@entrenaencasa.cl",
+            recipient_email: recipientEmail,
+            credit_quantity: selectedPlanData.value.credit_quantity,
+            format: getFormatLabel(selectedPlanData.value.credit_type, selectedPlanData.value.format_credit),
+            modality: getModalityLabel(selectedPlanData.value.credit_type),
+            expiration_date: getExpirationDate(selectedPlanData.value.expiration_time),
+            has_account: !created,
+        },
+    });
+};
+
 defineExpose({
     openModal,
 });
@@ -416,17 +525,22 @@ const getPlans = async () => {
 
 const addPlan = async () => {
     // Validar que si es plan dupla, debe haber un segundo estudiante
-    if (isDuplaPlan.value && !secondStudent.value) {
-        toast.error("Debes seleccionar un segundo estudiante para el plan dupla");
+    if (isDuplaPlan.value && !searchTerm.value.trim() && !secondStudent.value) {
+        toast.error("Debes ingresar el correo electrónico del segundo estudiante");
         return;
     }
 
     addPlanLoading.value = true;
 
     try {
+        let duplaUser = null;
+        if (isDuplaPlan.value) {
+            duplaUser = await createDuplaUserIfNeeded();
+        }
+
         // Construir el array de user_id según si es dupla o no
-        const userIds = isDuplaPlan.value && secondStudent.value
-            ? [props.student?.user_id, secondStudent.value.user_id]
+        const userIds = isDuplaPlan.value && duplaUser
+            ? [props.student?.user_id, duplaUser.user_id]
             : [props.student?.user_id];
 
         const response = await $fetch<APIResponse>(
@@ -447,10 +561,19 @@ const addPlan = async () => {
         if (!response.success) {
             toast.error(response.message);
         } else {
+            if (isDuplaPlan.value && duplaUser) {
+                try {
+                    await sendDuplaUserEmail(duplaUser.email, duplaUser.created);
+                } catch (error) {
+                    console.error(error);
+                    toast.warning("El plan se agregó, pero no se pudo enviar el correo de dupla");
+                }
+            }
             toast.success("Plan añadido exitosamente");
         }
     } catch (error) {
         console.error(error);
+        toast.error(error instanceof Error ? error.message : "Error al agregar el plan");
     } finally {
         addPlanLoading.value = false;
         closeModal();

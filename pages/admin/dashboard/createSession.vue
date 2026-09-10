@@ -58,6 +58,7 @@
                         <AdminDashboardStudentSearchInput
                             v-model:clients="sessionInfo.students"
                             :selectedFormat="sessionInfo.format"
+                            :validationPending="validationPending"
                         />
                     </label>
                 </div>
@@ -129,11 +130,16 @@
                 </div>
             </div>
             <div class="my-8 flex justify-between">
-                <CommonButton @click="resetForm" bg-color="secondary" class="px-4 py-2">
+                <CommonButton type="button" @click="resetForm" bg-color="secondary" class="px-4 py-2">
                     Reiniciar
                 </CommonButton>
 
-                <CommonButton @click="createSession" :loading="loadingResponse" class="px-4 py-2">
+                <CommonButton
+                    type="button"
+                    @click="createSession"
+                    :loading="loadingResponse"
+                    class="px-4 py-2"
+                >
                     Crear sesión
                 </CommonButton>
             </div>
@@ -142,8 +148,12 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick } from "vue";
+
 import { useTimeRangeStore } from "~/stores/professional/dashboard/calendar/TimeRangeStore";
 const { formattedStartTime } = storeToRefs(useTimeRangeStore());
+
+import type { Credit } from "~/types/models/credit";
 
 import { useToast } from "vue-toastification";
 const toast = useToast();
@@ -223,6 +233,38 @@ const flyToLocation = (location: any) => {
 const runtimeConfig = useRuntimeConfig();
 const loadingResponse = ref(false);
 const professionals = ref([] as Professional[]);
+const validationPending = ref(false);
+const syncingValidation = ref(false);
+
+type CreditValidation = Credit;
+
+interface SessionStudentSelection {
+    user_id: number;
+    first_name: string;
+    last_name: string;
+    email: string;
+    is_valid: boolean;
+    error_message: string;
+    valid_transactions: CreditValidation[];
+    selected_transaction_id: number | null;
+    is_dupla: boolean;
+    dupla_parent_user_id?: number | null;
+    dupla_user: null | {
+        user_id: number;
+        first_name: string | null;
+        last_name: string | null;
+        email: string;
+    };
+}
+
+type ValidationStudent = SessionStudentSelection & {
+    linked_user?: {
+        id: number;
+        first_name: string | null;
+        last_name: string | null;
+        email: string;
+    } | null;
+};
 
 interface SessionInfo {
     date: string;
@@ -233,7 +275,7 @@ interface SessionInfo {
     link: string;
     type: string;
     coordinates: string | null;
-    students: Student[];
+    students: SessionStudentSelection[];
     professional: Professional;
 }
 
@@ -286,24 +328,242 @@ const validateForm = () => {
     return true;
 };
 
+const canCreateSession = computed(() => {
+    if (!sessionInfo.value) return false;
+
+    const hasValidationErrors = sessionInfo.value.students.some((student) => !student.is_valid);
+    const missingTransaction = sessionInfo.value.students.some(
+        (student) => !student.selected_transaction_id,
+    );
+    const primaryStudents = sessionInfo.value.students.filter(
+        (student) => !student.dupla_parent_user_id,
+    );
+    const hasInvalidPersonalizedSelection =
+        sessionInfo.value.format === "Personalizado" &&
+        primaryStudents.length > 1 &&
+        !sessionInfo.value.students.some((student) => student.dupla_parent_user_id);
+
+    return validateForm() && !hasValidationErrors && !missingTransaction && !hasInvalidPersonalizedSelection;
+});
+
+const appendDuplaPartner = (student: SessionStudentSelection) => {
+    if (!student.is_dupla || !student.dupla_user) return;
+
+    const alreadyExists = sessionInfo.value?.students.some(
+        (currentStudent) => currentStudent.user_id === student.dupla_user?.user_id,
+    );
+
+    if (alreadyExists || !sessionInfo.value) return;
+
+    sessionInfo.value.students.push({
+        user_id: student.dupla_user.user_id,
+        first_name: student.dupla_user.first_name ?? "",
+        last_name: student.dupla_user.last_name ?? "",
+        email: student.dupla_user.email,
+        is_valid: true,
+        error_message: "",
+        valid_transactions: [],
+        selected_transaction_id: student.selected_transaction_id,
+        is_dupla: true,
+        dupla_parent_user_id: student.user_id,
+        dupla_user: null,
+    });
+};
+
+const buildDuplaPartner = (student: ValidationStudent): SessionStudentSelection | null => {
+    const linkedUser = student.valid_transactions.find(
+        (transaction) => transaction.transaction_id === student.selected_transaction_id,
+    )?.linked_user;
+
+    if (!linkedUser) return null;
+
+    return {
+        user_id: linkedUser.id,
+        first_name: linkedUser.first_name ?? "",
+        last_name: linkedUser.last_name ?? "",
+        email: linkedUser.email,
+        is_valid: true,
+        error_message: "",
+        valid_transactions: [],
+        selected_transaction_id: student.selected_transaction_id,
+        is_dupla: true,
+        dupla_parent_user_id: student.user_id,
+        dupla_user: null,
+    };
+};
+
+const removeStudentPair = (userId: number) => {
+    if (!sessionInfo.value) return;
+
+    const targetStudent = sessionInfo.value.students.find((student) => student.user_id === userId);
+    if (!targetStudent) return;
+
+    const partnerId = targetStudent.dupla_user?.user_id ?? null;
+    const parentId = targetStudent.dupla_parent_user_id ?? null;
+
+    sessionInfo.value.students = sessionInfo.value.students.filter((student) => {
+        if (student.user_id === userId) return false;
+        if (partnerId && student.user_id === partnerId) return false;
+        if (parentId && student.user_id === parentId) return false;
+        return true;
+    });
+};
+
+watch(
+    () => [
+        sessionInfo.value?.format,
+        sessionInfo.value?.modality,
+        sessionInfo.value?.students.map((student) => student.user_id).join(","),
+    ],
+    async () => {
+        if (!syncingValidation.value && sessionInfo.value?.students.length) {
+            await validateStudents();
+        }
+    },
+);
+
+const syncValidatedStudents = (validatedStudents: SessionStudentSelection[]) => {
+    if (!sessionInfo.value) return;
+
+    syncingValidation.value = true;
+
+    const currentStudentsById = new Map(
+        sessionInfo.value.students.map((student) => [student.user_id, student]),
+    );
+    const primaryStudents = validatedStudents.filter((student) => !student.dupla_parent_user_id);
+
+    sessionInfo.value.students = primaryStudents.map((student) => {
+        const currentStudent = currentStudentsById.get(student.user_id);
+
+        return {
+            ...student,
+            first_name: student.first_name || currentStudent?.first_name || "",
+            last_name: student.last_name || currentStudent?.last_name || "",
+            email: student.email || currentStudent?.email || "",
+            selected_transaction_id:
+                currentStudent?.selected_transaction_id ?? student.selected_transaction_id,
+        };
+    });
+
+    validatedStudents.forEach((student) => {
+        const duplaPartner = buildDuplaPartner(student as ValidationStudent);
+
+        if (!duplaPartner) return;
+
+        const partnerExists = sessionInfo.value?.students.some(
+            (currentStudent) => currentStudent.user_id === duplaPartner.user_id,
+        );
+
+        if (!partnerExists && sessionInfo.value) {
+            sessionInfo.value.students.push(duplaPartner);
+        }
+    });
+
+    nextTick(() => {
+        syncingValidation.value = false;
+    });
+};
+
+const validateStudents = async () => {
+    if (!sessionInfo.value) return;
+
+    try {
+        validationPending.value = true;
+        const currentStudentsById = new Map(
+            sessionInfo.value.students.map((student) => [student.user_id, student]),
+        );
+        const selectedTransactionsByUserId = new Map(
+            sessionInfo.value.students.map((student) => [student.user_id, student.selected_transaction_id]),
+        );
+        const response = await $fetch<{
+            success: boolean;
+            message: string;
+            student_validation: SessionStudentSelection[];
+        }>(`${runtimeConfig.public.apiBase}/admin/session/validate-students`, {
+            method: "POST",
+            credentials: "include",
+            body: {
+                professional_id: professionals.value[0]?.user_id,
+                format: sessionInfo.value.format,
+                modality: sessionInfo.value.modality,
+                clients: sessionInfo.value.students.map((student) => student.user_id),
+            },
+        });
+
+        if (response.success) {
+            const validatedStudents = response.student_validation.map((student) => {
+                const currentStudent = currentStudentsById.get(student.user_id);
+                const currentSelectedTransaction = selectedTransactionsByUserId.get(student.user_id);
+                const singleTransaction = student.valid_transactions.length === 1;
+                const selectedTransaction = singleTransaction
+                    ? student.valid_transactions[0].transaction_id
+                    : student.valid_transactions.find((transaction) => transaction.transaction_id === currentSelectedTransaction)
+                          ?.transaction_id ?? null;
+
+                return {
+                    ...student,
+                    first_name: student.first_name || currentStudent?.first_name || "",
+                    last_name: student.last_name || currentStudent?.last_name || "",
+                    email: student.email || currentStudent?.email || "",
+                    selected_transaction_id: selectedTransaction,
+                };
+            });
+
+            syncValidatedStudents(validatedStudents);
+        } else {
+            toast.error(response.message);
+        }
+    } catch (error) {
+        console.error(error);
+        toast.error("Error al validar los estudiantes");
+    } finally {
+        validationPending.value = false;
+    }
+};
+
 const createSession = async () => {
     if (!sessionInfo || !sessionInfo.value) return;
     if (!validateForm()) {
         toast.error("Formulario incompleto");
         return;
     }
+    if (
+        sessionInfo.value.format === "Personalizado" &&
+        sessionInfo.value.students.filter((student) => !student.dupla_parent_user_id).length > 1 &&
+        !sessionInfo.value.students.some((student) => student.dupla_parent_user_id)
+    ) {
+        toast.error("En formato personalizado solo puede haber un estudiante o una dupla completa");
+        return;
+    }
+    if (!canCreateSession.value) {
+        toast.error("Hay estudiantes inválidos o sin crédito disponible");
+        return;
+    }
     setLinkCoordinates();
+    const resolveIsDupla = (student: SessionStudentSelection) => {
+        const selectedTransaction = student.valid_transactions.find(
+            (transaction) => transaction.transaction_id === student.selected_transaction_id,
+        );
+
+        return Boolean(selectedTransaction?.linked_user);
+    };
+
     const dataSession = {
-        user_id: professionals.value[0].user_id,
+        professional_id: professionals.value[0].user_id,
         date: sessionInfo.value.date,
         time: formattedStartTime.value,
         format: sessionInfo.value.format,
         modality: sessionInfo.value.modality,
         link: sessionInfo.value.link,
-        clients: sessionInfo.value.students.map((student) => student.user_id),
+        clients: sessionInfo.value.students.map((student) => ({
+            user_id: student.user_id,
+            transaction_id: student.selected_transaction_id,
+            is_dupla: resolveIsDupla(student),
+        })),
         coordinates: sessionInfo.value.coordinates,
         type: "session",
     };
+
     try {
         loadingResponse.value = true;
         const response = await $fetch<APIResponse>(
@@ -328,10 +588,6 @@ const createSession = async () => {
         toast.error("Error al crear la sesión");
     } finally {
         loadingResponse.value = false;
-        // Despues de 5 segundos, recargar la página
-        setTimeout(() => {
-            reloadNuxtApp();
-        }, 5000);
     }
 };
 

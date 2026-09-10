@@ -4,6 +4,9 @@
             class="box-border w-full rounded-md border bg-white px-5 py-3.5 text-sm text-gray-800"
             :class="{ 'ring-2 ring-inset ring-primary': inputFocused }"
         >
+            <div v-if="validationPending" class="mb-3 flex items-center gap-2 text-xs text-gray-500">
+                <CommonLoading text="Validando estudiantes" />
+            </div>
             <div class="flex flex-wrap items-center gap-x-2 gap-y-4">
                 <input
                     type="text"
@@ -15,21 +18,67 @@
                     @input="delayedFetchResults"
                     @keydown="handleKeydown"
                 />
-                <div v-for="(chip, index) in chips" :key="chip.user_id">
+                <div v-for="(chip, index) in chips" :key="chip.user_id" class="w-full">
                     <span
-                        class="inline-flex items-center rounded-full bg-secondary px-2.5 py-1.5 text-xs font-medium text-white"
+                        class="inline-flex w-full flex-col gap-2 rounded-md px-3 py-2 text-xs font-medium text-white"
+                        :class="chipClasses(chip)"
                     >
-                        <Icon
-                            @click="removeChip(index)"
-                            class="mr-1 text-lg"
-                            name="fa6-solid:circle-xmark"
-                        />
-                        <span v-if="chip.first_name">
-                            {{ chip.first_name }} {{ chip.last_name }}
-                        </span>
-                        <span v-else>
-                            {{ chip.email }}
-                        </span>
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="flex items-center gap-2">
+                                <Icon
+                                    @click="removeChip(index)"
+                                    class="cursor-pointer text-lg"
+                                    name="fa6-solid:circle-xmark"
+                                />
+                                <div class="text-left leading-tight">
+                                    <p class="font-medium">
+                                        {{ formatStudentLabel(chip) }}
+                                    </p>
+                                    <p class="text-[11px] opacity-90">
+                                        {{ chip.email }}
+                                    </p>
+                                    <p v-if="chip.dupla_parent_user_id" class="text-[11px] opacity-90">
+                                        Dupla vinculada con el estudiante principal
+                                    </p>
+                                </div>
+                            </div>
+                            <span v-if="chip.is_valid === false" class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Error
+                            </span>
+                            <span v-else-if="chip.is_valid === true && chip.valid_transactions?.length" class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Validado
+                            </span>
+                            <span v-else class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Pendiente
+                            </span>
+                        </div>
+
+                        <div v-if="chip.valid_transactions?.length > 1" class="w-full text-left text-xs">
+                            <label class="mb-1 block font-medium text-white/90">Transacción</label>
+                            <select
+                                v-model="chip.selected_transaction_id"
+                                class="w-full rounded-md border border-white/30 bg-white px-3 py-2 text-xs text-gray-800 outline-none"
+                                
+                            >
+                                <option :value="null" disabled>Elige una transacción</option>
+                                <option
+                                    v-for="transaction in chip.valid_transactions"
+                                    :key="transaction.transaction_id"
+                                    :value="transaction.transaction_id"
+                                >
+                                    {{ formatTransactionLabel(transaction) }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <!-- <div v-if="chip.dupla_parent_user_id" class="w-full rounded-md bg-white/20 px-3 py-2 text-left text-[11px] text-white">
+                            <p class="font-medium">Dupla agregada</p>
+                            <p>{{ formatStudentLabel(chip) }} · {{ chip.email }}</p>
+                        </div> -->
+
+                        <p v-if="chip.error_message" class="w-full rounded-md bg-white/15 px-3 py-2 text-left text-[11px] leading-4 text-white">
+                            {{ chip.error_message }}
+                        </p>
                     </span>
                 </div>
             </div>
@@ -97,6 +146,10 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    validationPending: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const chips = defineModel("clients", {
@@ -115,8 +168,45 @@ const selectedResultIndex = ref(-1);
 let timeoutId = null;
 
 const maxChips = computed(() => {
-    return props.selectedFormat === "Personalizado" ? 2 : Infinity;
+    return props.selectedFormat === "Personalizado" ? 1 : Infinity;
 });
+
+const chipClasses = (chip) => {
+    if (chip.is_valid === false) {
+        return "bg-red-500";
+    }
+
+    if (chip.is_dupla) {
+        return "bg-indigo-500";
+    }
+
+    if (chip.valid_transactions?.length > 1 && !chip.selected_transaction_id) {
+        return "bg-amber-500";
+    }
+
+    if (chip.valid_transactions?.length === 1 || chip.is_valid === true) {
+        return "bg-emerald-600";
+    }
+
+    return "bg-secondary";
+};
+
+const formatTransactionLabel = (transaction) => {
+    const linkedUserLabel = transaction.linked_user
+        ? ` con ${transaction.linked_user.email}`
+        : "";
+
+    return `${transaction.credit_type} ${transaction.format_credit} · ${transaction.available_credits} créditos disponibles${linkedUserLabel}`;
+};
+
+const formatStudentLabel = (student) => {
+    if (student.first_name) {
+        return `${student.first_name} ${student.last_name || ""}`.trim();
+    }
+
+    return student.email || "Estudiante sin nombre";
+};
+
 
 const fetchResults = async () => {
     if (searchTerm.value) {
@@ -139,7 +229,6 @@ const fetchResults = async () => {
                 toast.error(response.message);
             }
         } catch (error) {
-            console.log("Fetch error:", error);
             toast.error("Ocurrió un error al buscar los estudiantes");
         } finally {
             isLoading.value = false;
@@ -203,18 +292,40 @@ const handleKeydown = (event) => {
 
 const addChip = (student) => {
     if (chips.value.length >= maxChips.value) {
-        alert("Las sesiones individuales solo admiten 2 estudiantes");
+        alert("Las sesiones personalizadas solo admiten 1 estudiante principal");
         searchTerm.value = "";
         results.value = [];
         return;
     }
-    chips.value.unshift(student);
+    chips.value.unshift({
+        user_id: student.user_id,
+        first_name: student.first_name,
+        last_name: student.last_name,
+        email: student.email,
+        is_valid: null,
+        error_message: "",
+        valid_transactions: [],
+        selected_transaction_id: null,
+        is_dupla: false,
+        dupla_user: null,
+    });
     searchTerm.value = "";
     results.value = [];
 };
 
 const removeChip = (index) => {
-    chips.value.splice(index, 1);
+    const targetChip = chips.value[index];
+    if (!targetChip) return;
+
+    const partnerId = targetChip.dupla_user?.user_id ?? null;
+    const parentId = targetChip.dupla_parent_user_id ?? null;
+
+    chips.value = chips.value.filter((chip) => {
+        if (chip.user_id === targetChip.user_id) return false;
+        if (partnerId && chip.user_id === partnerId) return false;
+        if (parentId && chip.user_id === parentId) return false;
+        return true;
+    });
 };
 
 watch([searchTerm, filteredResults], () => {
@@ -224,8 +335,8 @@ watch([searchTerm, filteredResults], () => {
 watch(
     () => props.selectedFormat,
     (newFormat) => {
-        if (newFormat === "Individual" && chips.value.length > 2) {
-            alert("Algunos de los estudiantes añadidos serán eliminados");
+        if (newFormat === "Personalizado" && chips.value.length > 1) {
+            alert("Solo se mantendrá un estudiante principal en sesiones personalizadas");
             chips.value = chips.value.slice(0, 1);
         }
     },
