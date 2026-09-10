@@ -15,14 +15,14 @@
                 <h2 class="mb-1 text-2xl font-bold text-gray-800">Inicia sesión</h2>
                 <p class="mb-6 text-sm text-gray-500">Ingresa tus datos para continuar</p>
                 <StudentAuthLoginForm />
-                <p class="mt-4 text-gray-500">
+                <div class="mt-4 text-gray-500">
                     <p class="mt-6 text-center text-sm text-gray-600">
-            ¿No tienes cuenta?
-            <router-link to="/user/auth/register" class="font-semibold text-secondary">
-                Registrarse
-            </router-link>
-        </p>
-                </p>
+                        ¿No tienes cuenta?
+                        <router-link to="/user/auth/register" class="font-semibold text-secondary">
+                            Registrarse
+                        </router-link>
+                    </p>
+                </div>
                 <p class="text-center text-sm text-gray-600 mt-2">
                     ¿Eres profesional?
                     <router-link to="/professional/auth/login" class="font-semibold text-secondary">
