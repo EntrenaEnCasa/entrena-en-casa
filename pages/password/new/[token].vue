@@ -36,7 +36,7 @@
                         text-size="xl"
                         :disabled="!meta.valid"
                     >
-                        Enviar correo
+                        Confirmar Contraseña
                     </CommonButton>
                 </Form>
             </div>
