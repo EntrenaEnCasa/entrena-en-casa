@@ -13,9 +13,6 @@ definePageMeta({
     layout: "auth",
 });
 
-const login = () => {
-    console.log("login");
-};
 </script>
 <style scoped lang="scss">
 svg {
