@@ -26,12 +26,16 @@
                                         .activity
                                     " class="text-3xl" />
                             </div>
-                            <p class="text-center">
+                            <div class="text-center">
                                 {{ credit.available_credits }} sesiones restantes -
                                 {{
                                     getFormattedCreditType(credit.credit_type, credit.format_credit)
                                 }}
-                            </p>
+                                <p v-if="credit.format_credit === 'Dupla' && credit.linked_user?.email"
+                                    class="mt-1 text-xs font-normal text-gray-500">
+                                     Dupla con {{ credit.linked_user.email }}
+                                </p>
+                            </div>
                             <button class="whitespace-nowrap text-secondary" @click="handleOpenDetailsModal(credit)">
                                 <span>Ver detalles</span>
                                 <Icon name="material-symbols:chevron-right-rounded" class="text-2xl" />
@@ -97,6 +101,21 @@
                             <p class="font-semibold">
                                 {{ selectedCredit.available_credits }}
                             </p>
+                            <template v-if="selectedCredit.format_credit === 'Dupla' && selectedCredit.linked_user">
+                                <p>Plan Dupla con</p>
+                                <p class="font-semibold">
+                                    <span v-if="selectedCredit.linked_user.first_name || selectedCredit.linked_user.last_name">
+                                        {{ selectedCredit.linked_user.first_name ?? '' }} {{ selectedCredit.linked_user.last_name ?? '' }}
+                                    </span>
+                                    <span v-else>
+                                        Sin nombre registrado
+                                    </span>
+                                    <br />
+                                    <small class="text-xs font-normal text-gray-500">
+                                        {{ selectedCredit.linked_user.email }}
+                                    </small>
+                                </p>
+                            </template>
                             <p>Fecha de expiración</p>
                             <p class="font-semibold">
                                 {{ selectedCredit.expiration_date }}
@@ -141,6 +160,20 @@
                                 </p>
                                 <p>Beneficiario plan dupla</p>
                                 <StudentDashboardCreditsStudentSearch v-model:clients="dupla" />
+                                <div
+                                    v-if="dupla.length === 0"
+                                    class="mt-3 w-full text-left"
+                                >
+                                    <CommonInput
+                                        v-model="duplaEmail"
+                                        name="duplaEmail"
+                                        label="Correo del beneficiario si no existe"
+                                        placeholder="correo@ejemplo.com"
+                                    />
+                                    <p class="mt-1 text-xs text-gray-500">
+                                        Si no encuentras al beneficiario en la búsqueda, ingresa su correo para crear un estudiante con ese correo y asignarle la dupla automáticamente.
+                                    </p>
+                                </div>
                             </template>
                             <p class="mt-3 text-xl font-semibold">Valor a pagar</p>
                             <h4 class="mt-3 text-2xl font-bold text-secondary">
@@ -186,6 +219,7 @@ const selectedPlan = ref<Plan | null>(null);
 const selectedCredit = ref<Credit | null>(null);
 const buyPlanLoading = ref(false);
 const dupla = ref<Student[]>([]);
+const duplaEmail = ref<string>("");
 
 // Modal refs
 const confirmationModal = ref<Modal | null>(null);
@@ -256,6 +290,7 @@ const handleOpenConfirmationModal = (planId: number) => {
 const handleCloseConfirmationModal = () => {
     confirmationModal.value?.closeModal();
     selectedPlan.value = null;
+    duplaEmail.value = "";
 };
 
 const handleOpenDetailsModal = (credit: Credit) => {
@@ -292,19 +327,77 @@ const getCreditTypeIcon = (creditType: string, formatCredit: string) => {
     return icons;
 };
 
+const isValidEmail = (value: string) => {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim().toLowerCase());
+};
+
+const createDuplaBeneficiary = async () => {
+    if (dupla.value.length > 0) {
+        return {
+            user_id: dupla.value[0].user_id,
+            email: dupla.value[0].email,
+            created: false,
+        };
+    }
+
+    const email = duplaEmail.value.trim().toLowerCase();
+
+    if (!email) {
+        throw new Error("Debes seleccionar un beneficiario o ingresar su correo electrónico");
+    }
+
+    if (!isValidEmail(email)) {
+        throw new Error("Debes ingresar un correo electrónico válido para el beneficiario");
+    }
+
+    const response = await $fetch<{
+        success: boolean;
+        message: string;
+        created?: boolean;
+        user_id?: number;
+        email?: string;
+    }>(`${config.public.nuxtApiBase}/api/dupla/add-user/sign-up`, {
+        method: "POST",
+        body: {
+            email,
+            region: user.region,
+        },
+    });
+
+    if (!response.success || !response.user_id) {
+        throw new Error(response.message || "No se pudo crear el usuario beneficiario");
+    }
+
+    return {
+        user_id: response.user_id,
+        email: response.email || email,
+        created: Boolean(response.created),
+    };
+};
+
+const deleteCreatedDuplaUser = async (userId: number) => {
+    await $fetch("/api/gift/abort-gift/delete-student", {
+        method: "POST",
+        body: {
+            user_id: userId,
+        },
+    });
+};
+
 const buyPlan = async () => {
     if (!selectedPlan.value) return;
 
     buyPlanLoading.value = true;
+    let beneficiary: { user_id: number; email: string; created: boolean } | null = null;
 
     try {
-        if (selectedPlan.value.format_credit === "Dupla" && dupla.value.length < 1) {
-            throw new Error("Debes seleccionar un beneficiario para el plan dupla");
+        if (selectedPlan.value.format_credit === "Dupla") {
+            beneficiary = await createDuplaBeneficiary();
         }
 
         const userIds = [user?.user_id];
         if (selectedPlan.value.format_credit === "Dupla") {
-            userIds.push(dupla.value[0].user_id);
+            userIds.push(beneficiary?.user_id || 0);
         }
 
         const response = await $fetch<APIPaymentCreateResponse>("/api/payment/createPayment", {
@@ -321,6 +414,7 @@ const buyPlan = async () => {
                 user_id: user?.user_id || 0,
                 plan_id: selectedPlan.value.plan_id,
                 flowOrder: response.flowOrder,
+                duplaBeneficiary: beneficiary,
             });
 
             await navigateTo(response.url, { external: true });
@@ -328,6 +422,13 @@ const buyPlan = async () => {
             throw new Error(response.message);
         }
     } catch (error) {
+        if (beneficiary?.created) {
+            try {
+                await deleteCreatedDuplaUser(beneficiary.user_id);
+            } catch (deleteError) {
+                console.error("No se pudo eliminar el usuario beneficiario creado", deleteError);
+            }
+        }
         toast.error(
             error instanceof Error
                 ? error.message

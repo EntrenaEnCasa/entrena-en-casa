@@ -330,6 +330,38 @@
                             </a>
                         </template>
                     </div>
+
+                    <div v-if="availableCredits.length > 0" class="mt-5 rounded-lg border bg-gray-50 p-4">
+                        <p class="mb-2 text-sm font-semibold text-gray-700">Crédito que se consumirá</p>
+                        <div v-if="availableCredits.length === 1" class="text-sm text-gray-600">
+                            <p class="font-medium">
+                                {{ getCreditLabel(availableCredits[0]) }}
+                            </p>
+                            <p class="text-xs text-gray-500">
+                                {{ availableCredits[0].available_credits }} sesiones disponibles · comprado el {{ availableCredits[0].purchase_date }}
+                            </p>
+                            <p v-if="availableCredits[0].linked_user" class="mt-1 text-xs text-indigo-600">
+                                Crédito de dupla. Se aplicará automáticamente junto a su pareja.
+                            </p>
+                            <p v-else class="mt-1 text-xs text-emerald-600">
+                                Crédito autoseleccionado porque es la única opción disponible.
+                            </p>
+                        </div>
+                        <div v-else class="space-y-2">
+                            <select
+                                v-model="selectedTransactionId"
+                                class="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm outline-none"
+                            >
+                                <option v-for="credit in availableCredits" :key="credit.transaction_id" :value="credit.transaction_id">
+                                    {{ getCreditLabel(credit) }} · {{ credit.available_credits }} disponibles · comprado el {{ credit.purchase_date }}
+                                </option>
+                            </select>
+                            <p class="text-xs text-gray-500">
+                                Elige cuál crédito usar para esta sesión.
+                            </p>
+                        </div>
+                    </div>
+
                     <div class="mt-6 flex flex-col-reverse gap-2 md:flex-row md:justify-between">
                         <CommonButton @click="closeLocationModal" class="bg-tertiary px-5 py-2">
                             Cancelar
@@ -338,6 +370,7 @@
                             @click="confirmSession"
                             class="bg-primary px-5 py-2"
                             :loading="confirmSessionLoading"
+                            :disabled="!selectedTransactionId"
                         >
                             Confirmar sesión
                         </CommonButton>
@@ -395,12 +428,15 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
+// @ts-nocheck
 import { useUserStore } from "~/stores/UserStore";
 import { useWeekNavigation } from "~/composables/time/useWeekNavigation";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useToast } from "vue-toastification";
+import type { Credit } from "@/types/models/credit";
+import type { APICheckCreditsResponse } from "@/types/api/credits";
 
 const DEFAULT_COORDINATES = [-70.6506, -33.4372];
 const DEFAULT_ZOOM = 13;
@@ -647,8 +683,52 @@ const closeProfileModal = () => {
 const confirmationModal = ref(null);
 const selectedSession = ref(null);
 const confirmSessionLoading = ref(false);
+const availableCredits = ref<Credit[]>([]);
+const selectedTransactionId = ref<number | null>(null);
 
-const openConfirmationModal = (professionalData, sessionData) => {
+const selectedCredit = computed(() => {
+    return availableCredits.value.find((credit) => credit.transaction_id === selectedTransactionId.value) ?? null;
+});
+
+const isSelectedCreditDupla = computed(() => {
+    return selectedCredit.value?.linked_user !== null;
+});
+
+const getCreditLabel = (credit) => {
+    const formatLabel = getCreditTypeLabel(credit.credit_type, credit.format_credit);
+    return `${formatLabel}`;
+};
+
+const getCreditTypeLabel = (creditType, creditFormat) => {
+    if (creditType === "PP" && creditFormat === "Dupla") return "Personalizado Presencial Dupla";
+    if (creditType === "PP") return "Personalizado Presencial";
+    if (creditType === "GP") return "Grupal Presencial";
+    if (creditType === "PO" && creditFormat === "Dupla") return "Personalizado Online Dupla";
+    if (creditType === "PO") return "Personalizado Online";
+    if (creditType === "GO") return "Grupal Online";
+    return "Crédito";
+};
+
+const loadCreditsForSession = async (sessionId) => {
+    const response = await $fetch<APICheckCreditsResponse>(
+        `${runtimeConfig.public.apiBase}/student/check-credits/${sessionId}`,
+        {
+            method: "GET",
+            credentials: "include",
+        },
+    );
+
+    if (!response.success) {
+        throw new Error(response.message || "No fue posible verificar los créditos disponibles");
+    }
+
+    availableCredits.value = response.credits || [];
+    selectedTransactionId.value = availableCredits.value.length === 1
+        ? availableCredits.value[0].transaction_id
+        : availableCredits.value[0]?.transaction_id ?? null;
+};
+
+const openConfirmationModal = async (professionalData, sessionData) => {
     let location;
     if (!isOnline.value && sessionData.session_info.format === "Personalizado") {
         location = selectedLocation.value.place_name;
@@ -673,16 +753,31 @@ const openConfirmationModal = (professionalData, sessionData) => {
         },
         isGroup: sessionData.session_info.format === "Grupal",
     };
-    selectedSession.value = newSession;
-    confirmationModal.value.openModal();
+
+    try {
+        await loadCreditsForSession(newSession.session.id);
+        selectedSession.value = newSession;
+        confirmationModal.value.openModal();
+    } catch (error) {
+        console.log(error);
+        toast.error(error instanceof Error ? error.message : "No se pudieron cargar los créditos disponibles");
+    }
 };
 
 const confirmSession = async () => {
     confirmSessionLoading.value = true;
 
+    if (!selectedTransactionId.value) {
+        toast.error("Debes seleccionar un crédito para esta sesión");
+        confirmSessionLoading.value = false;
+        return;
+    }
+
     const body = {
         session_id: selectedSession.value.session.id,
         user_id: userStore.user.user_id,
+        transaction_id: selectedTransactionId.value,
+        is_dupla: isSelectedCreditDupla.value,
     };
 
     try {
@@ -704,6 +799,8 @@ const confirmSession = async () => {
     } finally {
         confirmSessionLoading.value = false;
         confirmationModal.value.closeModal();
+        availableCredits.value = [];
+        selectedTransactionId.value = null;
     }
 };
 

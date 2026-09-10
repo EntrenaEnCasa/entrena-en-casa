@@ -37,6 +37,9 @@
                                         session.professional.last_name
                                     }}
                                 </h3>
+                                <p v-if="session.linked_user" class="text-xs text-gray-500">
+                                    Dupla: {{ session.linked_user.email }}
+                                </p>
                                 <p class="font-light text-gray-700">
                                     {{ session.professional.title }}
                                 </p>
@@ -113,6 +116,9 @@
                                 <b class="text-lg font-medium text-[#000000]">{{
                                     session.format + " - " + session.modality
                                 }}</b>
+                                <p v-if="session.linked_user" class="text-xs text-[#949494]">
+                                    Dupla: {{ session.linked_user.email }}
+                                </p>
                                 <a
                                     :href="session.link || ''"
                                     target="_blank"
@@ -189,7 +195,7 @@
                             <h3 class="mb-4 text-center text-xl font-semibold">
                                 Detalles de la sesión
                             </h3>
-                            
+                           
                             <div class="space-y-2" v-if="detailsModalSession != null">
                                 <div class="grid grid-cols-2 gap-x-4">
                                     <h4 class="place-self-end">Profesional:</h4>
@@ -220,6 +226,12 @@
                                         {{ detailsModalSession.modality }}
                                     </p>
                                 </div>
+                                <div v-if="detailsModalSession.linked_user" class="grid grid-cols-2 gap-x-4">
+                                    <h4 class="place-self-end">Dupla:</h4>
+                                    <p class="font-semibold text-sm break-words">
+                                        {{ detailsModalSession.linked_user.email }}
+                                    </p>
+                                </div>
                                 <div class="col-span-2 flex justify-center">
                                     <button
                                         @click="openProfileModal(detailsModalSession.professional)"
@@ -232,7 +244,7 @@
                             </div>
                         </div>
                         <div>
-                            <h3 class="mb-3 text-center text-xl font-semibold">Sobre ti</h3>
+                            <h3 class="my-6 sm:mt-0 sm:mb-3 text-center text-xl font-semibold">Sobre ti</h3>
                             <div
                                 class="space-y-2"
                                 v-if="
@@ -264,7 +276,7 @@
                                 </div>
                                 <div class="grid grid-cols-2 gap-x-4">
                                     <h4 class="place-self-end">Email:</h4>
-                                    <p class="break-words font-semibold">
+                                    <p class="break-words font-semibold text-xs">
                                         {{ user?.email }}
                                     </p>
                                 </div>
@@ -441,6 +453,7 @@
 import { useUserStore } from "~/stores/UserStore";
 import { useToast } from "vue-toastification";
 import Modal from "~/components/common/Modal.vue";
+import { on } from "events";
 
 const userStore = useUserStore();
 const runtimeConfig = useRuntimeConfig();
@@ -507,6 +520,8 @@ const closeProfileModal = () => {
         selectedProfessional.value = null;
     }, 300);
 };
+
+
 
 // Utility function to format date
 const formatDate = (date: string): string => {
@@ -635,15 +650,17 @@ const openModalDelete = () => {
 const deleteScheduleSession = async () => {
     modalDelete.value.closeModal();
     try {
-        const response: APIResponse = await $fetch(
-            `${runtimeConfig.public.apiBase}/student/cancel-session`,
+        const cancelSessionEndpoint: string =
+            `${runtimeConfig.public.apiBase}/student/cancel-session`;
+        const response = await $fetch<APIResponse>(
+            cancelSessionEndpoint,
             {
                 method: "PUT",
                 credentials: "include",
-                body: JSON.stringify({
+                body: {
                     user_id: userStore.user?.user_id,
                     session_id: detailsModalSession.value?.session_id,
-                }),
+                },
             },
         );
 
