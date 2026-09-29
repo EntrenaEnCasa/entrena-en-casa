@@ -60,6 +60,7 @@
                                 <ProfessionalDashboardCalendarClientSearchInput
                                     v-model:clients="modal.data.manualSession.clients"
                                     :selectedFormat="modal.data.manualSession.selectedFormat"
+                                        :validationPending="modal.data.loading"
                                 />
                             </label>
 
@@ -157,6 +158,12 @@
                         </div>
                     </form>
                     <div>
+                        <div v-if="modal.data.validationErrors?.length" class="mb-4 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
+                            <p class="font-medium">Revisa la validación antes de crear la sesión</p>
+                            <ul class="mt-2 list-disc pl-5">
+                                <li v-for="error in modal.data.validationErrors" :key="error">{{ error }}</li>
+                            </ul>
+                        </div>
                         <div
                             class="flex flex-col-reverse justify-between gap-x-4 gap-y-2 sm:flex-row"
                         >
@@ -167,13 +174,54 @@
                                 Cancelar
                             </CommonButton>
                             <CommonButton
-                                @click="modal.addNewEvent"
+                                v-if="!modal.data.showConfirmation"
+                                @click="modal.handlePrimaryAction"
                                 class="px-4 py-2"
                                 :loading="modal?.data.loading"
                             >
-                                Crear evento
+                                {{ modalPrimaryActionLabel }}
+                            </CommonButton>
+                            <CommonButton
+                                v-else
+                                @click="modal.openConfirmModal"
+                                class="px-4 py-2"
+                                :loading="modal?.data.loading"
+                            >
+                                Crear sesión
                             </CommonButton>
                         </div>
+                    </div>
+                </div>
+            </CommonModal>
+
+            <CommonModal ref="confirmModalRef">
+                <div class="px-4 py-4 sm:px-6">
+                    <h3 class="mb-4 text-lg font-semibold text-gray-900">Confirmar creación</h3>
+                    <div class="space-y-3 text-sm text-gray-700">
+                        <p><span class="font-medium">Formato:</span> {{ modal.data.manualSession.selectedFormat }}</p>
+                        <p><span class="font-medium">Modalidad:</span> {{ modal.data.manualSession.selectedModality }}</p>
+                        <p><span class="font-medium">Fecha:</span> {{ modal.data.confirmedDateLabel }}</p>
+                        <p><span class="font-medium">Hora:</span> {{ modal.data.confirmedTimeLabel }}</p>
+                        <div>
+                            <p class="font-medium">Estudiantes</p>
+                            <div class="mt-2 flex flex-wrap gap-2">
+                                <div v-for="student in modal.data.confirmedStudents" :key="student.user_id" class="flex flex-wrap items-center gap-2">
+                                    <span class="rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-700">
+                                        {{ formatStudentLabel(student) }}
+                                    </span>
+                                    <span v-if="student.dupla_user || student.linked_user" class="rounded-full bg-indigo-100 px-3 py-1 text-xs font-medium text-indigo-700">
+                                        dupla
+                                        <span class="ml-1 font-normal text-indigo-600">
+                                            {{ formatDuplaLabel(student.dupla_user || student.linked_user) || (student.dupla_user || student.linked_user)?.email }}
+                                        </span>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+                        <CommonButton @click="modal.backToValidation" class="bg-tertiary px-4 py-2 text-white">Volver</CommonButton>
+                        <CommonButton @click="modal.confirmManualSession" class="px-4 py-2" :loading="modal?.data.loading">Confirmar creación</CommonButton>
                     </div>
                 </div>
             </CommonModal>
@@ -191,12 +239,52 @@ interface ModalData {
         selectedEventType: string;
         loading: boolean;
         manualSession: {
-            clients: any[];
+            clients: Array<{
+                user_id: number;
+                first_name: string;
+                last_name: string;
+                email: string;
+                is_valid?: boolean | null;
+                error_message?: string;
+                valid_options?: Array<{
+                    transaction_id: number;
+                    credit_type: string;
+                    format_credit: string;
+                    linked_user?: {
+                        id: number;
+                        first_name: string | null;
+                        last_name: string | null;
+                        email: string;
+                    } | null;
+                }>;
+                selected_transaction_id?: number | null;
+                is_dupla?: boolean;
+                dupla_parent_user_id?: number | null;
+                dupla_user?: {
+                    user_id: number;
+                    first_name: string | null;
+                    last_name: string | null;
+                    email: string;
+                } | null;
+                linked_user?: {
+                    user_id: number;
+                    first_name: string | null;
+                    last_name: string | null;
+                    email: string;
+                } | null;
+            }>;
             selectedFormat: "Personalizado" | "Grupal";
             selectedModality: "Online" | "Presencial";
             link: string;
             locationCoordinates: number[];
         };
+        validationErrors?: string[];
+        showConfirmation?: boolean;
+        hasValidatedStudents?: boolean;
+        confirmedStudents?: any[];
+        confirmedDateLabel?: string;
+        confirmedTimeLabel?: string;
+        primaryActionLabel?: string;
         personalEvent: {
             clients: any[];
             selectedFormat: "Personalizado" | "Grupal";
@@ -207,7 +295,11 @@ interface ModalData {
     closeModal: () => void;
     resetModalData: () => void;
     handleClick: () => void;
-    addNewEvent: () => void;
+    validateNewEvent: () => void;
+    handlePrimaryAction: () => void;
+    openConfirmModal: () => void;
+    backToValidation: () => void;
+    confirmManualSession: () => void;
 }
 
 interface CustomGeocoder {
@@ -230,6 +322,7 @@ const currentZoom = computed(() => mapRef.value?.getZoom());
 const getMarkerCoordinates = () => markerCoordinates.value;
 
 const modalRef = ref<Modal | null>(null);
+const confirmModalRef = ref<Modal | null>(null);
 const geocoderRef = ref<CustomGeocoder | null>(null);
 
 const { getReverseGeocodingData } = useGeocoding();
@@ -277,11 +370,49 @@ const props = defineProps<{
     modal: ModalData;
 }>();
 
+const modalPrimaryActionLabel = computed(() => {
+    if (props.modal.data.showConfirmation) return "Confirmar creación";
+
+    if (!props.modal.data.hasValidatedStudents) return "Validar estudiantes";
+
+    const hasPendingSelection = props.modal.data.manualSession.clients.some(
+        (student) => (student.valid_options?.length || 0) > 1 && !student.selected_transaction_id,
+    );
+
+    return hasPendingSelection ? "Resolver opciones" : "Crear sesión";
+});
+
+const formatStudentLabel = (student: { first_name?: string | null; last_name?: string | null; email?: string }) => {
+    const fullName = [student.first_name, student.last_name].filter(Boolean).join(" ").trim();
+    return fullName || student.email || "Estudiante sin nombre";
+};
+
+const formatDuplaLabel = (student: { first_name?: string | null; last_name?: string | null; email?: string }) => {
+    const fullName = [student.first_name, student.last_name].filter(Boolean).join(" ").trim();
+    return fullName || "";
+};
+
 watch(
     () => props.modal.data.manualSession.selectedModality,
     (newModality) => {
         if (newModality === "Presencial") {
             modalRef.value?.scrollToBottom();
+        }
+    },
+);
+
+watch(
+    () => props.modal.data.showConfirmation,
+    (showConfirmation) => {
+        if (showConfirmation) {
+            const coordinates =
+                props.modal.data.manualSession.selectedModality === "Presencial"
+                    ? props.modal.data.manualSession.locationCoordinates
+                    : null;
+
+            confirmModalRef.value?.openModal();
+        } else {
+            confirmModalRef.value?.closeModal();
         }
     },
 );
@@ -296,6 +427,7 @@ const handleOpenModal = () => {
 
 const handleCloseModal = () => {
     modalRef.value?.closeModal();
+    confirmModalRef.value?.closeModal();
 };
 
 defineExpose({
@@ -307,4 +439,4 @@ onMounted(() => {
     updateInputValue();
     props.modal.data.manualSession.locationCoordinates = markerCoordinates.value;
 });
-</script>
+ </script>

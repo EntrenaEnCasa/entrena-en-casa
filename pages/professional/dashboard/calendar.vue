@@ -712,7 +712,7 @@ const newEmptySessionModal = reactive({
       format: newEmptySessionModal.data.selectedFormat,
       modality: newEmptySessionModal.data.selectedModality,
       link: link,
-      coordinates: coordinates,
+      ...(newEmptySessionModal.data.selectedModality === "Presencial" ? { coordinates } : {}),
     };
 
     try {
@@ -745,6 +745,11 @@ const newEventModal = reactive({
   data: {
     selectedEventType: "Nuevo entrenamiento",
     loading: false,
+    validationErrors: [],
+    showConfirmation: false,
+    confirmedStudents: [],
+    confirmedDateLabel: "",
+    confirmedTimeLabel: "",
     manualSession: {
       clients: [],
       selectedFormat: "Personalizado",
@@ -778,43 +783,197 @@ const newEventModal = reactive({
     newEventModal.data.personalEvent.clients = [];
     newEventModal.data.personalEvent.selectedFormat = "Grupal";
     newEventModal.data.personalEvent.additionalInfo = "";
+    newEventModal.data.validationErrors = [];
+    newEventModal.data.showConfirmation = false;
+    newEventModal.data.hasValidatedStudents = false;
+    newEventModal.data.confirmedStudents = [];
+    newEventModal.data.confirmedDateLabel = "";
+    newEventModal.data.confirmedTimeLabel = "";
   },
   handleClick: () => {
     goToStartOfWeek();
     setSelectedStartTimeToFirstAvailableTime();
     newEventModal.openModal();
   },
-  addNewEvent: async () => {
+  validateNewEvent: async () => {
+    newEventModal.data.loading = true;
+    newEventModal.data.validationErrors = [];
+    const creationDate = emptySlotModal?.data?.selectedDate ?? selectedDate.value;
+    const localDateString = getFormattedDateString(creationDate);
+
+    const body = {
+      professional_id: userStore.user.user_id,
+      date: localDateString,
+      time: formattedStartTime.value,
+      format: newEventModal.data.manualSession.selectedFormat,
+      modality: newEventModal.data.manualSession.selectedModality,
+      clients: newEventModal.data.manualSession.clients.map((client) => client.user_id),
+    };
+
+    try {
+      const response = await $fetch(
+        `${runtimeConfig.public.apiBase}/professional/session/manual/validate-students`,
+        {
+          method: "POST",
+          credentials: "include",
+          body,
+        },
+      );
+
+      if (!response.success) {
+        newEventModal.data.validationErrors = [response.message];
+        toast.error(response.message);
+        newEventModal.data.hasValidatedStudents = false;
+        return;
+      }
+
+      newEventModal.data.hasValidatedStudents = true;
+
+      const resolvedStudents = response.students.map((student) => {
+        const currentOption = student.valid_options?.find(
+          (option) => option.transaction_id === student.selected_transaction_id,
+        );
+
+        return {
+          ...student,
+          valid_options: student.valid_options || [],
+          is_dupla: Boolean(currentOption?.linked_user),
+          dupla_parent_user_id: null,
+          linked_user: currentOption?.linked_user ?? student.linked_user ?? null,
+          dupla_user: currentOption?.linked_user
+            ? {
+                user_id: currentOption.linked_user.id,
+                first_name: currentOption.linked_user.first_name ?? null,
+                last_name: currentOption.linked_user.last_name ?? null,
+                email: currentOption.linked_user.email,
+              }
+            : null,
+        };
+      });
+
+        const resolvedWithPartners = [...resolvedStudents];
+
+        resolvedStudents.forEach((student) => {
+          const partner = buildManualSessionDuplaPartner(student);
+          if (!partner) return;
+
+          const partnerExists = resolvedWithPartners.some(
+            (currentStudent) => currentStudent.user_id === partner.user_id,
+          );
+
+          if (!partnerExists) {
+            resolvedWithPartners.push(partner);
+          }
+        });
+
+      const unresolved = resolvedStudents.filter((student) => {
+        const hasMultipleOptions = (student.valid_options?.length || 0) > 1;
+        return hasMultipleOptions && !student.selected_transaction_id;
+      });
+
+      newEventModal.data.manualSession.clients = resolvedWithPartners;
+
+      if (unresolved.length > 0) {
+        newEventModal.data.validationErrors = unresolved.map(
+          (student) => `${student.first_name || student.email} debe elegir Individual o Dupla`,
+        );
+        newEventModal.data.showConfirmation = false;
+        toast.error("Hay estudiantes con más de una opción válida por resolver");
+        return;
+      }
+
+      newEventModal.data.showConfirmation = true;
+      newEventModal.data.confirmedStudents = resolvedWithPartners;
+      newEventModal.data.confirmedDateLabel = localDateString;
+      newEventModal.data.confirmedTimeLabel = formattedStartTime.value;
+    } catch (error) {
+      console.error("Fetch error:", error);
+      toast.error("Error al validar los estudiantes");
+    } finally {
+      newEventModal.data.loading = false;
+    }
+  },
+  handlePrimaryAction: async () => {
+    if (!newEventModal.data.hasValidatedStudents) {
+      await newEventModal.validateNewEvent();
+      return;
+    }
+
+    const hasPendingSelection = newEventModal.data.manualSession.clients.some(
+      (student) => (student.valid_options?.length || 0) > 1 && !student.selected_transaction_id,
+    );
+
+    if (hasPendingSelection) {
+      toast.error("Debes elegir Individual o Dupla para todos los estudiantes con más de una opción");
+      return;
+    }
+
+    newEventModal.data.confirmedStudents = newEventModal.data.manualSession.clients;
+    newEventModal.data.confirmedDateLabel = getFormattedDateString(
+      emptySlotModal?.data?.selectedDate ?? selectedDate.value,
+    );
+    newEventModal.data.confirmedTimeLabel = formattedStartTime.value;
+    newEventModal.data.showConfirmation = true;
+  },
+  openConfirmModal: () => {
+    const hasPendingSelection = newEventModal.data.manualSession.clients.some(
+      (student) => (student.valid_options?.length || 0) > 1 && !student.selected_transaction_id,
+    );
+
+    if (hasPendingSelection) {
+      newEventModal.data.validationErrors = ["Debes resolver todas las opciones Individual o Dupla antes de confirmar"];
+      return;
+    }
+
+    const isPresentialSession = newEventModal.data.manualSession.selectedModality === "Presencial";
+
+    const payloadPreview = {
+      professional_id: userStore.user.user_id,
+      date: getFormattedDateString(emptySlotModal?.data?.selectedDate ?? selectedDate.value),
+      time: formattedStartTime.value,
+      format: newEventModal.data.manualSession.selectedFormat,
+      modality: newEventModal.data.manualSession.selectedModality,
+      link: newEventModal.data.manualSession.link,
+      coordinates: isPresentialSession ? newEventModal.data.manualSession.locationCoordinates : null,
+      clients: newEventModal.data.manualSession.clients
+        .filter((client) => !client.dupla_parent_user_id)
+        .map((client) => ({
+          user_id: client.user_id,
+          transaction_id: client.selected_transaction_id,
+          is_dupla: Boolean(
+            client.valid_options?.find((option) => option.transaction_id === client.selected_transaction_id)
+              ?.linked_user,
+          ),
+        })),
+      type: "manual_session",
+    };
+
+    newEventModal.data.showConfirmation = true;
+  },
+  backToValidation: () => {
+    newEventModal.data.showConfirmation = false;
+  },
+  confirmManualSession: async () => {
     newEventModal.data.loading = true;
     // Use the clicked slot date if available; otherwise fallback to current selectedDate
     const creationDate = emptySlotModal?.data?.selectedDate ?? selectedDate.value;
     const localDateString = getFormattedDateString(creationDate);
+    const isPresentialSession = newEventModal.data.manualSession.selectedModality === "Presencial";
+    const sessionCoordinates = isPresentialSession
+      ? JSON.stringify(newEventModal.data.manualSession.locationCoordinates)
+      : null;
 
     if (newEventModal.data.selectedEventType == "Nuevo entrenamiento") {
-      const clientsIDs = newEventModal.data.manualSession.clients.map(
-        (client) => client.user_id,
-      );
-
       let link;
-      let coordinates;
 
-      if (
-        newEventModal.data.manualSession.selectedFormat === "Grupal" &&
-        newEventModal.data.manualSession.selectedModality === "Presencial"
-      ) {
+      if (isPresentialSession && newEventModal.data.manualSession.selectedFormat === "Grupal") {
         link = await createGoogleMapsLink(
           newEventModal.data.manualSession.locationCoordinates,
         );
-        coordinates = JSON.stringify(newEventModal.data.manualSession.locationCoordinates);
-      } else if (
-        newEventModal.data.manualSession.selectedFormat === "Personalizado" &&
-        newEventModal.data.manualSession.selectedModality === "Presencial"
-      ) {
+      } else if (isPresentialSession && newEventModal.data.manualSession.selectedFormat === "Personalizado") {
         link = "";
-        coordinates = JSON.stringify(newEventModal.data.manualSession.locationCoordinates);
       } else {
         link = newEventModal.data.manualSession.link;
-        coordinates = null;
       }
 
       const body = {
@@ -825,9 +984,15 @@ const newEventModal = reactive({
         format: newEventModal.data.manualSession.selectedFormat, // "Personalizado" o "Grupal"
         modality: newEventModal.data.manualSession.selectedModality, // "Online" o "Presencial"
         link: link, // link de la sesión, se pasa como text
-        clients: clientsIDs, // array de ids de clientes
+        clients: newEventModal.data.manualSession.clients.map((client) => ({
+          user_id: client.user_id,
+          transaction_id: client.selected_transaction_id,
+          is_dupla: Boolean(
+            client.valid_options?.find((option) => option.transaction_id === client.selected_transaction_id)?.linked_user,
+          ),
+        })),
         type: "manual_session", // "manual session en caso de Nuevo entrenamiento"
-        coordinates: coordinates,
+        coordinates: sessionCoordinates,
       };
 
       try {
@@ -844,6 +1009,8 @@ const newEventModal = reactive({
           clearEventsCache(); // Clear cache before refresh
           await getEvents(true, 100); // Force refresh
           toast.success(response.message);
+          newEventModal.closeModal();
+          if (emptySlotModal?.data) emptySlotModal.data.selectedDate = null;
         } else {
           toast.error(response.message);
         }
@@ -852,9 +1019,6 @@ const newEventModal = reactive({
         toast.error("Error al crear la sesión");
       } finally {
         newEventModal.data.loading = false;
-        // Clear the temp slot date to avoid unintended reuse
-        if (emptySlotModal?.data) emptySlotModal.data.selectedDate = null;
-        newEventModal.closeModal();
       }
     } else if (newEventModal.data.selectedEventType == "Evento personal") {
       const clientsIDs = newEventModal.data.personalEvent.clients.map(
@@ -885,6 +1049,7 @@ const newEventModal = reactive({
           clearEventsCache(); // Clear cache before refresh
           await getEvents(true, 100); // Force refresh
           toast.success(response.message);
+          newEventModal.closeModal();
         } else {
           toast.error(response.message);
         }
@@ -893,11 +1058,48 @@ const newEventModal = reactive({
         toast.error("Error al crear el evento personal");
       } finally {
         newEventModal.data.loading = false;
-        newEventModal.closeModal();
       }
     }
   },
 });
+
+const buildManualSessionDuplaPartner = (student) => {
+  const selectedOption = student.valid_options?.find(
+    (option) => option.transaction_id === student.selected_transaction_id,
+  );
+
+  if (!selectedOption?.linked_user) return null;
+
+  return {
+    user_id: selectedOption.linked_user.id,
+    first_name: selectedOption.linked_user.first_name ?? "",
+    last_name: selectedOption.linked_user.last_name ?? "",
+    email: selectedOption.linked_user.email,
+    is_valid: true,
+    error_message: "",
+    valid_options: [],
+    selected_transaction_id: student.selected_transaction_id,
+    is_dupla: true,
+    dupla_parent_user_id: student.user_id,
+    dupla_user: null,
+  };
+};
+
+watch(
+  () =>
+    newEventModal.data.manualSession.clients
+      .map((student) => `${student.user_id}:${student.selected_transaction_id ?? ""}`)
+      .join("|"),
+  () => {
+    const hasPendingSelection = newEventModal.data.manualSession.clients.some(
+      (student) => (student.valid_options?.length || 0) > 1 && !student.selected_transaction_id,
+    );
+
+    if (!hasPendingSelection && newEventModal.data.hasValidatedStudents) {
+      newEventModal.data.validationErrors = [];
+    }
+  },
+);
 
 const infoEventHandler = reactive({
   handleClick: (event) => {
@@ -985,7 +1187,7 @@ const editEmptySessionModal = reactive({
       editEmptySessionModal.data.selectedModality === "Presencial"
     ) {
       link = "";
-      coordinates = JSON.stringify(newEventModal.data.manualSession.locationCoordinates);
+      coordinates = JSON.stringify(editEmptySessionModal.data.locationCoordinates);
     } else {
       link = newEmptySessionModal.data.link;
       coordinates = null;
@@ -1000,7 +1202,7 @@ const editEmptySessionModal = reactive({
       modality: editEmptySessionModal.data.selectedModality,
       clients: clientsIDs,
       link: link,
-      coordinates: coordinates,
+      ...(editEmptySessionModal.data.selectedModality === "Presencial" ? { coordinates } : {}),
     };
 
     try {

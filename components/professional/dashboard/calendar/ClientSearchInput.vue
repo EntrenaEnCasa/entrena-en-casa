@@ -4,6 +4,9 @@
             class="box-border max-w-2xl rounded-md border px-5 py-3.5 text-sm text-gray-800"
             :class="{ 'ring-2 ring-inset ring-primary': inputFocused }"
         >
+            <div v-if="validationPending" class="mb-3 flex items-center gap-2 text-xs text-gray-500">
+                <CommonLoading text="Validando estudiantes" />
+            </div>
             <div class="flex flex-wrap items-center gap-x-2 gap-y-4">
                 <input
                     type="text"
@@ -15,21 +18,63 @@
                     @input="delayedFetchResults"
                     @keydown="handleKeydown"
                 />
-                <div v-for="(chip, index) in chips" :key="chip.user_id">
+                <div v-for="(chip, index) in chips" :key="chip.user_id" class="w-full">
                     <span
-                        class="inline-flex items-center rounded-full bg-secondary px-2.5 py-1.5 text-xs font-medium text-white"
+                        class="inline-flex w-full flex-col gap-2 rounded-md px-3 py-2 text-xs font-medium text-white"
+                        :class="chipClasses(chip)"
                     >
-                        <Icon
-                            @click="removeChip(index)"
-                            class="mr-1 text-lg"
-                            name="fa6-solid:circle-xmark"
-                        />
-                        <span v-if="chip.first_name">
-                            {{ chip.first_name }} {{ chip.last_name }}
-                        </span>
-                        <span v-else>
-                            {{ chip.email }}
-                        </span>
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="flex items-center gap-2">
+                                <Icon
+                                    @click="removeChip(index)"
+                                    class="cursor-pointer text-lg"
+                                    name="fa6-solid:circle-xmark"
+                                />
+                                <div class="text-left leading-tight">
+                                    <p class="font-medium">{{ formatStudentLabel(chip) }}</p>
+                                    <p class="text-[11px] opacity-90">{{ chip.email }}</p>
+                                    <p v-if="chip.dupla_parent_user_id" class="text-[11px] opacity-90">
+                                        Dupla vinculada automáticamente
+                                    </p>
+                                </div>
+                            </div>
+                            <span v-if="chip.is_valid === false" class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Error
+                            </span>
+                            <span v-else-if="chip.is_valid === true && chip.valid_options?.length" class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Validado
+                            </span>
+                            <span v-else class="rounded-full bg-white/20 px-2 py-1 text-[10px]">
+                                Pendiente
+                            </span>
+                        </div>
+
+                        <div v-if="chip.valid_options?.length > 1" class="w-full text-left text-xs">
+                            <label class="mb-1 block font-medium text-white/90">Opción</label>
+                            <select
+                                v-model="chip.selected_transaction_id"
+                                class="w-full rounded-md border border-white/30 bg-white px-3 py-2 text-xs text-gray-800 outline-none"
+                                @change="logSelection(chip)"
+                            >
+                                <option :value="null" disabled>Elige una opción</option>
+                                <option
+                                    v-for="option in chip.valid_options"
+                                    :key="option.transaction_id"
+                                    :value="option.transaction_id"
+                                >
+                                    {{ formatOptionLabel(option) }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div v-if="chip.dupla_parent_user_id" class="w-full rounded-md bg-white/20 px-3 py-2 text-left text-[11px] text-white">
+                            <p class="font-medium">Dupla agregada</p>
+                            <p>{{ formatStudentLabel(chip) }} · {{ chip.email }}</p>
+                        </div>
+
+                        <p v-if="chip.error_message" class="w-full rounded-md bg-white/15 px-3 py-2 text-left text-[11px] leading-4 text-white">
+                            {{ chip.error_message }}
+                        </p>
                     </span>
                 </div>
             </div>
@@ -99,6 +144,10 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    validationPending: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const chips = defineModel("clients", {
@@ -119,6 +168,47 @@ let timeoutId = null;
 const maxChips = computed(() => {
     return props.selectedFormat === "Personalizado" ? 1 : Infinity;
 });
+
+const chipClasses = (chip) => {
+    if (chip.is_valid === false) return "bg-red-500";
+    if (chip.dupla_parent_user_id) return "bg-indigo-500";
+    if (chip.valid_options?.length > 1 && !chip.selected_transaction_id) return "bg-amber-500";
+    if (chip.valid_options?.length === 1 || chip.is_valid === true) return "bg-emerald-600";
+    return "bg-secondary";
+};
+
+const formatStudentLabel = (student) => {
+    if (student.first_name) return `${student.first_name} ${student.last_name || ""}`.trim();
+    return student.email || "Estudiante sin nombre";
+};
+
+const formatOptionLabel = (option) => {
+    const linkedLabel = option.linked_user ? ` con ${option.linked_user.email}` : "";
+    const modeLabel = option.linked_user ? "Dupla" : "Individual";
+    return `${option.credit_type} ${option.format_credit} · ${modeLabel}${linkedLabel}`;
+};
+
+const logSelection = (chip) => {
+    const selectedOption = chip.valid_options?.find(
+        (option) => option.transaction_id === chip.selected_transaction_id,
+    );
+
+    chip.is_dupla = Boolean(selectedOption?.linked_user);
+    chip.dupla_user = selectedOption?.linked_user
+        ? {
+              user_id: selectedOption.linked_user.id,
+              first_name: selectedOption.linked_user.first_name ?? null,
+              last_name: selectedOption.linked_user.last_name ?? null,
+              email: selectedOption.linked_user.email,
+          }
+        : null;
+
+    console.log("[ProfessionalManualSession] Opción seleccionada", {
+        user_id: chip.user_id,
+        selected_transaction_id: chip.selected_transaction_id,
+        linked_user: chip.dupla_user,
+    });
+};
 
 const fetchResults = async () => {
     if (searchTerm.value) {
@@ -207,12 +297,21 @@ const handleKeydown = (event) => {
 
 const addChip = (student) => {
     if (chips.value.length >= maxChips.value) {
-        toast.error("Las sesiones personalizadas solo pueden tener un estudiante");
+        toast.error("Las sesiones personalizadas solo pueden tener un estudiante o una dupla completa");
         searchTerm.value = "";
         results.value = [];
         return;
     }
-    chips.value.unshift(student);
+    chips.value.unshift({
+        ...student,
+        is_valid: null,
+        error_message: "",
+        valid_options: [],
+        selected_transaction_id: null,
+        is_dupla: false,
+        dupla_parent_user_id: null,
+        dupla_user: null,
+    });
     searchTerm.value = "";
     results.value = [];
 };
