@@ -65,13 +65,12 @@ export default defineEventHandler(async (event) => {
             },
         );
 
-        console.log(response);
 
         if (!response.optional) {
             throw new Error("No se puede realizar la compra de créditos. Intente nuevamente.");
         }
 
-        const { user_ids, plan_id } = response.optional;
+        const { user_ids, plan_id, dupla_email, region } = response.optional;
 
         if (!user_ids || !plan_id) {
             throw new Error(
@@ -81,33 +80,26 @@ export default defineEventHandler(async (event) => {
 
         if (response.status == 2) {
             try {
-                const body = {
-                    user_id: user_ids.split(",").map(Number),
-                    plan_id: plan_id,
-                };
+                const userIds = String(user_ids).split(",").map(Number);
 
-                const apiKey = config.backendApiKey; // Retrieve the API key from environment variables
-                const encryptedApiKey = encryptApiKey(apiKey);
+                // Plan Dupla: la cuenta de la pareja se crea solo cuando el pago está aprobado.
+                const dupla = dupla_email ? await ensureDuplaStudent(dupla_email, region) : null;
+                if (dupla) userIds.push(dupla.user_id);
 
-                const response = await $fetch<addCreditsResponse>(
-                    `${config.public.apiBase}/student/credits`,
-                    {
-                        method: "POST",
-                        headers: {
-                            "x-api-key": encryptedApiKey,
-                        },
-                        body: body,
-                    },
-                );
+                const added = await backendService<addCreditsResponse & { duplicate?: boolean }>("/student/credits", {
+                    method: "POST",
+                    body: { user_id: userIds, plan_id, flow_order: response.flowOrder },
+                });
 
-                return {
-                    success: response.success,
-                    message: response.message,
-                };
+                // Si Flow repite la confirmación, no se reenvía el correo.
+                if (added.success && dupla && !added.duplicate) {
+                    await notifyDupla(plan_id, response.payer, dupla_email, dupla.created);
+                }
+
+                return { success: added.success, message: added.message };
             } catch (error) {
                 setResponseStatus(event, 400);
                 console.log(error);
-                console.log("Ocurrió un error al intentar cargar los créditos.");
                 return {
                     success: false,
                     message: "Ocurrió un error al intentar cargar los créditos.",
@@ -133,3 +125,23 @@ export default defineEventHandler(async (event) => {
         };
     }
 });
+
+// Avisa a la dupla (y al comprador) con los datos del plan comprado.
+async function notifyDupla(planId: number, buyerEmail: string, duplaEmail: string, created: boolean) {
+    const { plan } = await $fetch<{ plan: { credit_type: string; credit_quantity: number; expiration_time: string } }>(
+        `${useRuntimeConfig().public.apiBase}/user/plans/${planId}`,
+    );
+    const expiration = new Date();
+    expiration.setDate(expiration.getDate() + parseInt(plan.expiration_time));
+
+    await sendDuplaEmail({
+        sender_name: buyerEmail,
+        sender_email: buyerEmail,
+        recipient_email: duplaEmail,
+        credit_quantity: plan.credit_quantity,
+        format: `${plan.credit_type.startsWith("P") ? "Personalizado" : "Grupal"} Dupla`,
+        modality: plan.credit_type.endsWith("P") ? "Presencial" : "Online",
+        expiration_date: expiration.toLocaleDateString("es-CL"),
+        has_account: !created,
+    });
+}

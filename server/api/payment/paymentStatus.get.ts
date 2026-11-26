@@ -31,8 +31,6 @@ export default defineEventHandler(async (event) => {
             query: queryParams,
         });
 
-        console.log("get status response");
-        console.log(response);
 
         return {
             success: true,

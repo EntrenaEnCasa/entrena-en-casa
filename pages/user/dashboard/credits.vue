@@ -171,7 +171,7 @@
                                         placeholder="correo@ejemplo.com"
                                     />
                                     <p class="mt-1 text-xs text-gray-500">
-                                        Si no encuentras al beneficiario en la búsqueda, ingresa su correo para crear un estudiante con ese correo y asignarle la dupla automáticamente.
+                                        Si no encuentras al beneficiario en la búsqueda, ingresa su correo: al aprobarse el pago se le creará una cuenta y recibirá un correo con sus datos de acceso.
                                     </p>
                                 </div>
                             </template>
@@ -327,85 +327,22 @@ const getCreditTypeIcon = (creditType: string, formatCredit: string) => {
     return icons;
 };
 
-const isValidEmail = (value: string) => {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim().toLowerCase());
-};
-
-const createDuplaBeneficiary = async () => {
-    if (dupla.value.length > 0) {
-        return {
-            user_id: dupla.value[0].user_id,
-            email: dupla.value[0].email,
-            created: false,
-        };
-    }
-
-    const email = duplaEmail.value.trim().toLowerCase();
-
-    if (!email) {
-        throw new Error("Debes seleccionar un beneficiario o ingresar su correo electrónico");
-    }
-
-    if (!isValidEmail(email)) {
-        throw new Error("Debes ingresar un correo electrónico válido para el beneficiario");
-    }
-
-    const response = await $fetch<{
-        success: boolean;
-        message: string;
-        created?: boolean;
-        user_id?: number;
-        email?: string;
-    }>(`${config.public.nuxtApiBase}/api/dupla/add-user/sign-up`, {
-        method: "POST",
-        body: {
-            email,
-            region: user.region,
-        },
-    });
-
-    if (!response.success || !response.user_id) {
-        throw new Error(response.message || "No se pudo crear el usuario beneficiario");
-    }
-
-    return {
-        user_id: response.user_id,
-        email: response.email || email,
-        created: Boolean(response.created),
-    };
-};
-
-const deleteCreatedDuplaUser = async (userId: number) => {
-    await $fetch("/api/gift/abort-gift/delete-student", {
-        method: "POST",
-        body: {
-            user_id: userId,
-        },
-    });
-};
-
 const buyPlan = async () => {
     if (!selectedPlan.value) return;
 
     buyPlanLoading.value = true;
-    let beneficiary: { user_id: number; email: string; created: boolean } | null = null;
 
     try {
-        if (selectedPlan.value.format_credit === "Dupla") {
-            beneficiary = await createDuplaBeneficiary();
-        }
-
-        const userIds = [user?.user_id];
-        if (selectedPlan.value.format_credit === "Dupla") {
-            userIds.push(beneficiary?.user_id || 0);
-        }
-
+        // La cuenta de la dupla se crea en el servidor solo si el pago se aprueba.
+        const isDupla = selectedPlan.value.format_credit === "Dupla";
         const response = await $fetch<APIPaymentCreateResponse>("/api/payment/createPayment", {
             method: "POST",
             body: {
                 email: user?.email,
-                user_ids: userIds,
+                user_ids: [user?.user_id],
                 plan_id: selectedPlan.value.plan_id,
+                region: user?.region,
+                dupla_email: isDupla ? (dupla.value[0]?.email ?? duplaEmail.value) : undefined,
             },
         });
 
@@ -414,7 +351,6 @@ const buyPlan = async () => {
                 user_id: user?.user_id || 0,
                 plan_id: selectedPlan.value.plan_id,
                 flowOrder: response.flowOrder,
-                duplaBeneficiary: beneficiary,
             });
 
             await navigateTo(response.url, { external: true });
@@ -422,13 +358,6 @@ const buyPlan = async () => {
             throw new Error(response.message);
         }
     } catch (error) {
-        if (beneficiary?.created) {
-            try {
-                await deleteCreatedDuplaUser(beneficiary.user_id);
-            } catch (deleteError) {
-                console.error("No se pudo eliminar el usuario beneficiario creado", deleteError);
-            }
-        }
         toast.error(
             error instanceof Error
                 ? error.message
