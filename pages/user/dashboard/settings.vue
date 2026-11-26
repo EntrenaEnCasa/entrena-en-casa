@@ -76,6 +76,15 @@
                 <Form class="w-full p-4" @submit="changeEmail">
                     <div class="mb-6 grid gap-6 md:grid-cols-2">
                         <CommonInput
+                            label="Contraseña actual"
+                            v-model="currentPassword"
+                            name="current-password"
+                            type="password"
+                            icon="fa6-solid:lock"
+                            placeholder="* * * * * * * *"
+                            :rules="(value) => !!value || 'Debes ingresar tu contraseña actual'"
+                        />
+                        <CommonInput
                             label="Email"
                             v-model="email"
                             name="email"
@@ -106,6 +115,15 @@
             <CommonModal ref="modalPassword">
                 <Form class="w-full p-4" @submit="changePassword">
                     <div class="mb-6 grid gap-6 md:grid-cols-2">
+                        <CommonInput
+                            label="Contraseña actual"
+                            v-model="currentPassword"
+                            name="current-password"
+                            type="password"
+                            icon="fa6-solid:lock"
+                            placeholder="* * * * * * * *"
+                            :rules="(value) => !!value || 'Debes ingresar tu contraseña actual'"
+                        />
                         <CommonInput
                             label="Contraseña"
                             v-model="password"
@@ -180,12 +198,15 @@ const modalPassword = ref(null);
 const modalEmail = ref(null);
 const password = ref("");
 const email = ref("");
+const currentPassword = ref("");
 
 const openModalPassword = () => {
+    currentPassword.value = "";
     modalPassword.value.openModal();
 };
 
 const openModalEmail = () => {
+    currentPassword.value = "";
     modalEmail.value.openModal();
 };
 
@@ -269,13 +290,14 @@ const changePassword = async () => {
         const response = await $fetch(`${runtimeConfig.public.apiBase}/user/update-password`, {
             method: "PATCH",
             credentials: "include",
-            body: JSON.stringify({
-                user_id: userStore.user.user_id,
+            body: {
+                currentPassword: currentPassword.value,
                 newPassword: password.value,
-            }),
+            },
         });
 
         if (response.success) {
+            modalPassword.value.closeModal();
             toast.success("Contraseña cambiada con éxito");
         } else {
             toast.error(response.message);
@@ -295,13 +317,15 @@ const changeEmail = async () => {
         const response = await $fetch(`${runtimeConfig.public.apiBase}/user/update-email`, {
             method: "PATCH",
             credentials: "include",
-            body: JSON.stringify({
-                user_id: userStore.user.user_id,
+            body: {
+                currentPassword: currentPassword.value,
                 newEmail: email.value,
-            }),
+            },
         });
 
         if (response.success) {
+            userStore.setUser({ ...userStore.user, email: email.value, verified: 0 });
+            modalEmail.value.closeModal();
             toast.success("Correo electrónico cambiado con éxito");
         } else {
             toast.error(response.message);
@@ -324,9 +348,6 @@ const deactivateAccount = async () => {
         const response = await $fetch(`${runtimeConfig.public.apiBase}/user/disable-account`, {
             method: "PATCH",
             credentials: "include",
-            body: JSON.stringify({
-                user_id: userStore.user.user_id,
-            }),
         });
 
         if (response.success) {
