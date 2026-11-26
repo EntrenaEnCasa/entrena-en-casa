@@ -1,5 +1,5 @@
 <template>
-  <section class="py-10 bg-white">
+  <section id="servicios" class="py-10 bg-white">
     <div class="max-w-7xl mx-auto px-6 md:px-12">
       
       <!-- Header -->
@@ -142,7 +142,7 @@ const services: Service[] = [
     ],
     image: '/home/services/personal-trainer.jpg',
     ctaText: 'Agenda una asesoría gratuita',
-    ctaLink: '#contact'
+    ctaLink: '/#contacto'
   },
   {
     icon: '🏠',
@@ -159,7 +159,7 @@ const services: Service[] = [
     ],
     image: '/home/services/personal-trainer.jpg',
     ctaText: 'Agenda una asesoría gratuita',
-    ctaLink: '#contact'
+    ctaLink: '/#contacto'
   },
   {
     icon: '👥',
@@ -188,7 +188,7 @@ const services: Service[] = [
     ],
     image: '/home/services/longevidad.jpg',
     ctaText: 'Conoce nuestros planes senior',
-    ctaLink: '#contact'
+    ctaLink: '/#contacto'
   },
   {
     icon: '🏢',
@@ -203,7 +203,7 @@ const services: Service[] = [
     ],
     image: '/home/services/gimnasios.jpg',
     ctaText: 'Solicita una propuesta',
-    ctaLink: '#contact'
+    ctaLink: '/#contacto'
   },
   {
     icon: '🧑‍🏫',
@@ -233,7 +233,7 @@ const services: Service[] = [
     ],
     image: '/home/services/equipamiento.jpg',
     ctaText: 'Solicita tu cotización',
-    ctaLink: '#contact'
+    ctaLink: '/#contacto'
   }
 ];
 
