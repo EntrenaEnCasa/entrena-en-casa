@@ -555,11 +555,14 @@ const createSession = async () => {
         format: sessionInfo.value.format,
         modality: sessionInfo.value.modality,
         link: sessionInfo.value.link,
-        clients: sessionInfo.value.students.map((student) => ({
-            user_id: student.user_id,
-            transaction_id: student.selected_transaction_id,
-            is_dupla: resolveIsDupla(student),
-        })),
+        // Se envía solo el titular: su crédito Dupla agenda automáticamente a la pareja
+        clients: sessionInfo.value.students
+            .filter((student) => !student.dupla_parent_user_id)
+            .map((student) => ({
+                user_id: student.user_id,
+                transaction_id: student.selected_transaction_id,
+                is_dupla: resolveIsDupla(student),
+            })),
         coordinates: sessionInfo.value.coordinates,
         type: "session",
     };

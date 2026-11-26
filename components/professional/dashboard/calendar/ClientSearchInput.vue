@@ -202,12 +202,6 @@ const logSelection = (chip) => {
               email: selectedOption.linked_user.email,
           }
         : null;
-
-    console.log("[ProfessionalManualSession] Opción seleccionada", {
-        user_id: chip.user_id,
-        selected_transaction_id: chip.selected_transaction_id,
-        linked_user: chip.dupla_user,
-    });
 };
 
 const fetchResults = async () => {
