@@ -1,6 +1,5 @@
 export default defineEventHandler(async (event) => {
     const { token, newPassword } = await readBody(event);
-    const config = useRuntimeConfig(event);
 
     if (!token) {
         setResponseStatus(event, 400);
@@ -14,23 +13,10 @@ export default defineEventHandler(async (event) => {
         const payload = verifyToken(token as string);
         const email = payload.email;
 
-        const apiKey = config.backendApiKey;
-        // Retrieve the API key from environment variables
-        const encryptedApiKey = encryptApiKey(apiKey);
-
-        const response = await $fetch<APIResponse>(
-            `${config.public.apiBase}/user/update-password`,
-            {
-                method: "PATCH",
-                headers: {
-                    "x-api-key": encryptedApiKey,
-                },
-                body: {
-                    email,
-                    newPassword,
-                },
-            },
-        );
+        const response = await backendService<APIResponse>("/user/update-password", {
+            method: "PATCH",
+            body: { email, newPassword },
+        });
 
         if (response.success) {
             setResponseStatus(event, 200);

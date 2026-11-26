@@ -54,6 +54,8 @@ export default defineEventHandler(async (event) => {
                 success: true,
                 message: "Usuario registrado correctamente",
                 user: response.user,
+                // Permite borrar esta cuenta provisoria si el pago falla (vence en 2 horas).
+                abort_token: createToken({ user_id: response.user?.user_id, purpose: "abort-gift" }, "2h"),
             };
         } else {
             return {
