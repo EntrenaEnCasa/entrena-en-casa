@@ -90,6 +90,7 @@ interface SessionInfo {
     session_id: number;
     date: string;
     time: string;
+    end_time?: string;
     available: number;
     format: string;
     modality: string;

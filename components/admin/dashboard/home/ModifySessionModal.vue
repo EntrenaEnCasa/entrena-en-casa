@@ -21,9 +21,19 @@
                             </div>
                             <div>
                                 <label class="flex w-full flex-col">
-                                    <span class="mb-2 text-sm font-medium">Hora</span>
+                                    <span class="mb-2 text-sm font-medium">Hora de inicio</span>
                                     <input
                                         v-model="sessionInfo.time"
+                                        type="time"
+                                        class="w-full rounded-md border px-5 py-3.5 text-sm text-gray-800 outline-none ring-primary focus:ring-2"
+                                    />
+                                </label>
+                            </div>
+                            <div>
+                                <label class="flex w-full flex-col">
+                                    <span class="mb-2 text-sm font-medium">Hora de término</span>
+                                    <input
+                                        v-model="sessionInfo.end_time"
                                         type="time"
                                         class="w-full rounded-md border px-5 py-3.5 text-sm text-gray-800 outline-none ring-primary focus:ring-2"
                                     />
@@ -152,6 +162,7 @@
                             @click="updateSession"
                             bg-color="primary"
                             class="rounded-lg px-4 py-2 font-medium text-white outline"
+                            :loading="updateLoading"
                             >Modificar sesión
                         </CommonButton>
                     </div>
@@ -168,6 +179,42 @@ import { useMapInteraction } from "@/composables/maps/useMapInteraction";
 import { useToast } from "vue-toastification";
 
 const toast = useToast();
+const emit = defineEmits(["refresh-data"]);
+
+interface AdminSessionStudent {
+    user_id: number;
+    first_name?: string;
+    last_name?: string;
+    email?: string;
+    is_valid?: boolean | null;
+    error_message?: string;
+    valid_transactions?: Array<{
+        transaction_id: number;
+        credit_type?: string;
+        format_credit?: string;
+        available_credits?: number;
+        linked_user?: {
+            id: number;
+            first_name: string | null;
+            last_name: string | null;
+            email: string;
+        } | null;
+    }>;
+    selected_transaction_id?: number | null;
+    is_dupla?: boolean;
+    dupla_parent_user_id?: number | null;
+    dupla_user?: {
+        user_id: number;
+        first_name: string | null;
+        last_name: string | null;
+        email: string;
+    } | null;
+}
+
+interface EditableSessionInfo extends Omit<SessionInfo, "students"> {
+    end_time?: string;
+    students: AdminSessionStudent[];
+}
 
 interface CustomGeocoder {
     updateSearchTerm: (term: string) => void;
@@ -238,20 +285,71 @@ const flyToLocation = (location: any) => {
 const modal = ref<Modal | null>(null);
 const modalDeleteSession = ref<Modal | null>(null);
 const runtimeConfig = useRuntimeConfig();
+const originalStudents = ref<AdminSessionStudent[]>([]);
+const updateLoading = ref(false);
 
 const props = defineProps<{
-    sessionInfo: SessionInfo | null;
+    sessionInfo: EditableSessionInfo | null;
     loading: boolean;
 }>();
 
-onMounted(() => {
-    if (props.sessionInfo && props.sessionInfo.coordinates) {
-        let defaultCoordinates = JSON.parse(props.sessionInfo.coordinates);
-        setMarkerCoordinates(defaultCoordinates);
+const addHour = (time: string) => {
+    const [hours = 0, minutes = 0] = time.split(":").map(Number);
+    const totalMinutes = (hours * 60 + minutes + 60) % (24 * 60);
+    const nextHours = Math.floor(totalMinutes / 60);
+    const nextMinutes = totalMinutes % 60;
+    return `${String(nextHours).padStart(2, "0")}:${String(nextMinutes).padStart(2, "0")}`;
+};
+
+const parseCoordinates = (coordinates: string | null): TupleCoordinate | null => {
+    if (!coordinates) return null;
+
+    try {
+        const parsed = JSON.parse(coordinates);
+        return Array.isArray(parsed) && parsed.length === 2 ? parsed : null;
+    } catch {
+        return null;
+    }
+};
+
+watch(
+    () => props.sessionInfo?.session_id,
+    () => {
+        const info = props.sessionInfo;
+        if (!info?.session_id) return;
+
+        originalStudents.value = info.students.map((student) => ({ ...student }));
+        if (!info.end_time) info.end_time = addHour(info.time);
+
+        const coordinates = parseCoordinates(info.coordinates);
+        if (coordinates) {
+            setMarkerCoordinates(coordinates);
+            updateInputValue();
+            flyToCenter();
+        }
+    },
+    { immediate: true },
+);
+
+watch(
+    () => props.sessionInfo?.time,
+    (time, previousTime) => {
+        const info = props.sessionInfo;
+        if (!info || !time || !previousTime || info.end_time !== addHour(previousTime)) return;
+        info.end_time = addHour(time);
+    },
+);
+
+watch(
+    () => props.sessionInfo?.coordinates,
+    (coordinates) => {
+        const parsed = parseCoordinates(coordinates ?? null);
+        if (!parsed) return;
+        setMarkerCoordinates(parsed);
         updateInputValue();
         flyToCenter();
-    }
-});
+    },
+);
 
 const resetModal = () => {
     if (props.sessionInfo) {
@@ -261,8 +359,12 @@ const resetModal = () => {
         props.sessionInfo.link = "";
         props.sessionInfo.students = [];
         props.sessionInfo.professional = {} as SessionProfessional;
+        props.sessionInfo.end_time = "";
+        props.sessionInfo.coordinates = null;
     }
+    originalStudents.value = [];
 };
+
 const openModal = () => {
     modal.value?.openModal();
     resetModal();
@@ -274,42 +376,179 @@ const openModalDeleteSession = () => {
 };
 
 const updateSession = async () => {
-    if (!props.sessionInfo) return;
+    const info = props.sessionInfo;
+    if (!info) return;
 
-    const dataSession = {
-        user_id: professionals.value[0]?.user_id,
-        session_id: props.sessionInfo.session_id,
-        date: props.sessionInfo.date,
-        time: props.sessionInfo.time,
-        format: props.sessionInfo.format,
-        modality: props.sessionInfo.modality,
-        link: props.sessionInfo.link,
-        clients: props.sessionInfo.students.map((student) => student.user_id),
-        coordinates: JSON.stringify(markerCoordinates.value),
-        type: "session",
-    };
+    updateLoading.value = true;
 
     try {
+        const originalIds = new Set(originalStudents.value.map((student) => student.user_id));
+        let addedStudents = info.students.filter(
+            (student) => !originalIds.has(student.user_id) && !student.dupla_parent_user_id,
+        );
+        const needsValidation = addedStudents.some(
+            (student) => !student.valid_transactions?.length || student.is_valid !== true,
+        );
+
+        if (addedStudents.length > 0 && needsValidation) {
+            const validation = await $fetch<{
+                success: boolean;
+                message: string;
+                student_validation: AdminSessionStudent[];
+            }>(`${runtimeConfig.public.apiBase}/admin/session/validate-students`, {
+                method: "POST",
+                credentials: "include",
+                body: {
+                    professional_id: info.professional.user_id,
+                    format: info.format,
+                    modality: info.modality,
+                    clients: addedStudents.map((student) => student.user_id),
+                },
+            });
+
+            if (!validation.success) {
+                toast.error(validation.message);
+                return;
+            }
+
+            const validatedStudents = (validation.student_validation || []).map((student) => {
+                const currentStudent = addedStudents.find((item) => item.user_id === student.user_id);
+                const selectedTransactionId =
+                    currentStudent?.selected_transaction_id ??
+                    (student.valid_transactions?.length === 1
+                        ? student.valid_transactions[0].transaction_id
+                        : null);
+
+                return {
+                    ...student,
+                    valid_transactions: student.valid_transactions || [],
+                    selected_transaction_id: selectedTransactionId,
+                };
+            });
+
+            if (validatedStudents.length !== addedStudents.length) {
+                toast.error("No se pudieron validar todos los estudiantes nuevos");
+                return;
+            }
+
+            const updatedStudents = info.students.filter(
+                (student) => !addedStudents.some((added) => added.user_id === student.user_id),
+            );
+
+            validatedStudents.forEach((student) => {
+                updatedStudents.push(student);
+                const selectedTransaction = student.valid_transactions?.find(
+                    (transaction) => transaction.transaction_id === student.selected_transaction_id,
+                );
+                const linkedUser = selectedTransaction?.linked_user;
+
+                if (linkedUser && !updatedStudents.some((item) => item.user_id === linkedUser.id)) {
+                    updatedStudents.push({
+                        user_id: linkedUser.id,
+                        first_name: linkedUser.first_name ?? "",
+                        last_name: linkedUser.last_name ?? "",
+                        email: linkedUser.email,
+                        is_valid: true,
+                        valid_transactions: [],
+                        selected_transaction_id: student.selected_transaction_id,
+                        is_dupla: true,
+                        dupla_parent_user_id: student.user_id,
+                    });
+                }
+            });
+
+            info.students = updatedStudents;
+            addedStudents = validatedStudents;
+
+            const unresolvedStudents = validatedStudents.filter(
+                (student) =>
+                    student.is_valid === false ||
+                    !student.selected_transaction_id ||
+                    !student.valid_transactions?.some(
+                        (transaction) => transaction.transaction_id === student.selected_transaction_id,
+                    ),
+            );
+
+            if (unresolvedStudents.length > 0) {
+                toast.error("Selecciona un crédito válido para cada estudiante nuevo");
+                return;
+            }
+        }
+
+        const currentStudents = info.students;
+        const currentIds = new Set(currentStudents.map((student) => student.user_id));
+        const removedClients = originalStudents.value
+            .filter((student) => !currentIds.has(student.user_id))
+            .filter(
+                (student) =>
+                    !student.dupla_parent_user_id || currentIds.has(student.dupla_parent_user_id),
+            )
+            .map((student) => ({ user_id: student.user_id }));
+        const addedClients = currentStudents
+            .filter((student) => !originalIds.has(student.user_id) && !student.dupla_parent_user_id)
+            .map((student) => {
+                const transactionId =
+                    student.selected_transaction_id ??
+                    (student.valid_transactions?.length === 1
+                        ? student.valid_transactions[0].transaction_id
+                        : null);
+                const transaction = student.valid_transactions?.find(
+                    (item) => item.transaction_id === transactionId,
+                );
+
+                return {
+                    user_id: student.user_id,
+                    transaction_id: transactionId,
+                    is_dupla: Boolean(transaction?.linked_user),
+                };
+            });
+
+        if (addedClients.some((client) => !client.transaction_id)) {
+            toast.error("Selecciona un crédito válido para cada estudiante nuevo");
+            return;
+        }
+
+        const isOnline = info.modality === "Online";
+        const coordinates = !isOnline ? parseCoordinates(info.coordinates) : null;
+        const body = {
+            user_id: info.professional.user_id,
+            session_id: info.session_id,
+            date: info.date,
+            start_time: info.time.slice(0, 5),
+            end_time: info.end_time?.slice(0, 5) || addHour(info.time),
+            format: info.format,
+            modality: info.modality,
+            link: isOnline ? info.link?.trim() || null : null,
+            coordinates,
+            timezone: "America/Santiago",
+            added_clients: addedClients,
+            removed_clients: removedClients,
+        };
+
         const response = await $fetch<APIResponse>(
-            `${runtimeConfig.public.apiBase}/admin/session/`,
+            `${runtimeConfig.public.apiBase}/admin/session/edit`,
             {
                 method: "PUT",
                 credentials: "include",
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: dataSession,
+                body,
             },
         );
 
         if (response.success) {
             toast.success(response.message);
+            emit("refresh-data");
             closeModal();
         } else {
             toast.error(response.message);
         }
-    } catch (error) {
+    } catch (error: any) {
         console.error(error);
+        toast.error(error?.data?.message || error?.response?._data?.message || "Error al modificar la sesión");
+    } finally {
+        updateLoading.value = false;
     }
 };
 
