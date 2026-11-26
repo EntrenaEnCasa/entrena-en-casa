@@ -121,7 +121,7 @@ export default defineNuxtConfig({
         accessToken: process.env.MAPBOX_API_KEY,
     },
     
-    compatibilityDate: "2025-07-17",
+    compatibilityDate: '2026-11-25',
     
     typescript: {
         tsConfig: {
