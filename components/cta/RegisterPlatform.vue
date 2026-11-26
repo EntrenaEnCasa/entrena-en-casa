@@ -40,7 +40,7 @@
                     </div>
                     <div class="mx-auto flex items-center justify-center">
                         <NuxtLink
-                            to="/user/auth/register"
+                            :to="userType === 'teacher' ? '/professional/auth/register' : '/user/auth/register'"
                             class="cursor-pointer rounded-lg text-sm border-0 bg-secondary px-3 py-2 font-medium text-white"
                         >
                             Registrarse ahora
@@ -55,6 +55,7 @@
 interface Props {
   title: string
   description?: string
+  userType?: 'student' | 'teacher'
 }
 
 defineProps<Props>()

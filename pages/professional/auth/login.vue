@@ -21,6 +21,12 @@
                 <NuxtImg src="/logo.png" class="mb-4 w-36" alt="logo" />
             </NuxtLink>
             <ProfessionalAuthLoginForm />
+            <p class="mt-6 text-center text-gray-600">
+                ¿No tienes cuenta?
+                <NuxtLink to="/professional/auth/register" class="font-semibold text-secondary">
+                    Regístrate como profesional
+                </NuxtLink>
+            </p>
         </div>
     </div>
 </template>
