@@ -260,7 +260,6 @@ const userStore = useUserStore();
 const runtimeConfig = useRuntimeConfig();
 const formatter = useFormatter();
 const { getReverseGeocodingData } = useGeocoding();
-const DEBUG_TIME_DIAGNOSTICS = true;
 
 const { formatDateToFullLongFormat } = formatter;
 

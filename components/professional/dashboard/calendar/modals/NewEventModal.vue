@@ -373,6 +373,8 @@ const props = defineProps<{
 const modalPrimaryActionLabel = computed(() => {
     if (props.modal.data.showConfirmation) return "Confirmar creación";
 
+    if (props.modal.data.selectedEventType === "Evento personal") return "Crear evento";
+
     if (!props.modal.data.hasValidatedStudents) return "Validar estudiantes";
 
     const hasPendingSelection = props.modal.data.manualSession.clients.some(

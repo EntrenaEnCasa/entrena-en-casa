@@ -11,7 +11,7 @@
                     <p class="text-gray-600 text-sm leading-relaxed max-w-xs">
                         Entrenamiento personalizado online y presencial en la Región de Valparaíso y Metropolitana.
                     </p>
-                    <NuxtLink to="#contacto" class="bg-primary text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-primary-600 transition-colors flex items-center gap-2">
+                    <NuxtLink to="/#contacto" class="bg-primary text-white px-4 py-2 rounded-md text-sm font-medium hover:bg-primary-600 transition-colors flex items-center gap-2">
                         <Icon name="mdi:chat" class="text-base" />
                         Habla con Nosotros
                     </NuxtLink>
@@ -21,13 +21,13 @@
                 <div class="space-y-3">
                     <h5 class="text-gray-900 text-base font-semibold flex items-center">Información</h5>
                     <div class="flex flex-col gap-2">
-                        <NuxtLink to="/sobre-nosotros" class="block text-gray-600 text-sm hover:text-primary transition-colors">
+                        <NuxtLink to="/about-us" class="block text-gray-600 text-sm hover:text-primary transition-colors">
                             Sobre Nosotros
                         </NuxtLink>
-                        <NuxtLink to="/servicios" class="block text-gray-600 text-sm hover:text-primary transition-colors">
+                        <NuxtLink to="/#servicios" class="block text-gray-600 text-sm hover:text-primary transition-colors">
                             Servicios
                         </NuxtLink>
-                        <NuxtLink to="/planes" class="block text-gray-600 text-sm hover:text-primary transition-colors">
+                        <NuxtLink to="/plans" class="block text-gray-600 text-sm hover:text-primary transition-colors">
                             Planes
                         </NuxtLink>
                         <NuxtLink to="/blog" class="block text-gray-600 text-sm hover:text-primary transition-colors">

@@ -221,7 +221,7 @@ const deleteUser = async () => {
         {
             method: "POST",
             body: {
-                user_id: giftStore.giftTransaction?.user_id,
+                abort_token: giftStore.giftTransaction?.abort_token,
             },
         },
     );

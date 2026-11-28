@@ -81,13 +81,10 @@ export default defineEventHandler(async (event) => {
                 };
 
 
-                const responseAddCredits = await $fetch<addCreditsResponse>(
-                    `${config.public.apiBase}/user/add-gift`,
-                    {
-                        method: "POST",
-                        body: body,
-                    },
-                );
+                const responseAddCredits = await backendService<addCreditsResponse>("/user/add-gift", {
+                    method: "POST",
+                    body: body,
+                });
                 if (responseAddCredits.success) {
                     return {
                         success: true,

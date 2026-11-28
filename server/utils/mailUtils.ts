@@ -1,3 +1,23 @@
+import { Resend } from "resend";
+
+// Remitente único de la plataforma y casilla que recibe los avisos internos.
+export const MAIL_FROM = "Entrena en Casa <no-reply@entrenaencasa.cl>";
+export const ADMIN_EMAIL = "entrenaencasa0@gmail.com";
+
+let resend: Resend | null = null;
+
+// Envía un correo siempre desde MAIL_FROM. Devuelve true si Resend lo aceptó.
+export async function sendMail(to: string | string[], subject: string, html: string): Promise<boolean> {
+  resend ??= new Resend(useRuntimeConfig().resendApiKey);
+  try {
+    const { error } = await resend.emails.send({ from: MAIL_FROM, to, subject, html });
+    if (error) console.error("Error al enviar correo:", error);
+    return !error;
+  } catch (error) {
+    console.error("Error al enviar correo:", error);
+    return false;
+  }
+}
 
 export function contactFormTemplate(email: string, subject: string, message: string): string {
   return `
@@ -28,9 +48,54 @@ export function notificationNewProfessionalTemplate(first_name: string, last_nam
         <p style="margin-bottom: 0.5rem;">Email: ${email}</p>
         <p style="margin-bottom: 0.5rem;">Título: ${title}</p>
       </div>
+      <p style="font-size: 1rem; color: #333; margin-top: 1.5rem;">La cuenta queda deshabilitada hasta que la apruebes en el panel de administración: <strong>Profesionales → Ver Detalles → Habilitar usuario</strong>.</p>
     </div>
   `;
 }
+
+export interface DuplaEmailData {
+  sender_name: string;
+  sender_email: string;
+  recipient_email: string;
+  credit_quantity: number;
+  format: string;
+  modality: string;
+  expiration_date: string;
+  has_account: boolean;
+}
+
+export function duplaEmailTemplate(d: DuplaEmailData): string {
+  const credentials = d.has_account
+    ? `<p style="font-size:16px;color:#333;margin:0 0 12px;">Estas sesiones estarán disponibles hasta el <strong>${d.expiration_date}</strong>.</p>`
+    : `<p style="font-size:16px;color:#333;margin:0 0 12px;">Se creó una cuenta para <strong>${d.recipient_email}</strong>. Credenciales de acceso:</p>
+              <div style="background:#f0f0f0;border-radius:6px;padding:16px;margin:16px 0;display:inline-block;text-align:left;">
+                <p style="margin:0 0 8px;font-size:15px;"><strong>Email:</strong> ${d.recipient_email}</p>
+                <p style="margin:0;font-size:15px;"><strong>Contraseña:</strong> EntrenaDupla</p>
+              </div>
+              <p style="font-size:16px;color:#333;margin:0 0 12px;">Disponibles hasta el <strong>${d.expiration_date}</strong>.</p>`;
+
+  return `
+        <html>
+          <body style="margin:0;padding:0;background:#f6f6f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+            <div style="max-width:600px;margin:40px auto;background:#fff;border-radius:8px;padding:24px;text-align:center;">
+              <img src="https://res.cloudinary.com/deg11anix/image/upload/v1710952923/logo-horizontal_rrgbm0.png" width="180" style="margin-bottom:24px;" />
+              <h1 style="font-size:28px;color:#333;margin:0 0 16px;">${d.has_account ? "Créditos dupla cargados" : "Tu cuenta de dupla fue creada"}</h1>
+              <p style="font-size:16px;color:#333;margin:0 0 12px;">Se cargaron <strong>${d.credit_quantity}</strong> sesiones <strong>${d.format}</strong> <strong>${d.modality}</strong> para <strong>${d.recipient_email}</strong>.</p>
+              ${credentials}
+              <p style="font-size:14px;color:#666;margin:20px 0 0;">Este aviso fue enviado por <strong>${d.sender_name}</strong> - ${d.sender_email}.</p>
+            </div>
+          </body>
+        </html>
+      `;
+}
+
+// Correo a la dupla y a quien la agregó.
+export const sendDuplaEmail = (d: DuplaEmailData) =>
+  sendMail(
+    [d.recipient_email, d.sender_email],
+    d.has_account ? "Créditos dupla cargados en Entrena en Casa" : "Tu cuenta de dupla fue creada en Entrena en Casa",
+    duplaEmailTemplate(d),
+  );
 
 export function emailVerificationTemplate(link: string) {
   return `

@@ -267,7 +267,7 @@
                                     <td class="px-6 py-2">
                                         <div class="mx-auto mb-5 grid w-5/6 grid-cols-2 gap-5">
                                             <p class="text-right font-light">
-                                                Fecha de expiración actual
+                                                Nueva fecha de expiración
                                             </p>
                                             <form>
                                                 <input
@@ -297,7 +297,7 @@
                                 <tr v-if="plan.format_credit === 'Dupla'">
                                     <td class="px-6 py-2">
                                         <div class="mx-auto mb-5 grid w-5/6 grid-cols-2 gap-5">
-                                            <p class="text-right font-light">Nuevo beneficiario</p>
+                                            <p class="text-right font-light">Nuevo beneficiario (opcional)</p>
                                             <div class="text-left">
                                                 <div class="relative w-full">
                                                     <div
@@ -615,27 +615,36 @@ const removePartner = () => {
 const modifyPlan = async () => {
     modifyPlanLoading.value = true;
     const planId = props.plan?.transaction_id ?? 0;
-    let partnerWasCreated = false;
     const previousPartner = currentPartnerEmail.value;
+    const partnerInput = newPartnerEmail.value.trim().toLowerCase();
+    // Fecha y pareja son cambios independientes: se guarda solo lo que cambió.
+    const expirationChanged = Boolean(newExpirationDate.value) && newExpirationDate.value !== props.plan?.expiration_date;
+    const partnerChanged = props.plan?.format_credit === "Dupla" && Boolean(newPartner.value || partnerInput);
+    let partnerWasCreated = false;
+
+    const updatePlan = async (path: string, body: Record<string, unknown>) => {
+        const response = await $fetch<APIResponse>(`${runtimeConfig.public.apiBase}${path}`, {
+            method: "PUT",
+            credentials: "include",
+            body,
+        });
+        if (!response.success) throw new Error(response.message);
+    };
 
     try {
-        let payload: Record<string, unknown> = {
-            transaction_id: planId,
-            expiration_date: newExpirationDate.value,
-        };
+        if (!expirationChanged && !partnerChanged) throw new Error("No hay cambios para guardar");
 
-        if (props.plan?.format_credit === "Dupla") {
-            if (!newPartner.value && !newPartnerEmail.value.trim()) {
-                throw new Error("Debes seleccionar o ingresar el correo del nuevo beneficiario");
-            }
+        if (expirationChanged) {
+            await updatePlan("/admin/students/credits/expiration", {
+                transaction_id: planId,
+                expiration_date: newExpirationDate.value,
+            });
+        }
 
-            if (newPartnerEmail.value.trim() && !newPartner.value && !isValidEmail(newPartnerEmail.value)) {
-                throw new Error("Debes ingresar un correo electrónico válido");
-            }
+        if (partnerChanged) {
+            if (!newPartner.value) {
+                if (!isValidEmail(partnerInput)) throw new Error("Debes ingresar un correo electrónico válido");
 
-            let resolvedPartner = newPartner.value;
-
-            if (!resolvedPartner && newPartnerEmail.value.trim()) {
                 const signUpResponse = await $fetch<{
                     success: boolean;
                     message: string;
@@ -644,9 +653,7 @@ const modifyPlan = async () => {
                     email?: string;
                 }>(`${runtimeConfig.public.nuxtApiBase}/api/dupla/add-user/sign-up`, {
                     method: "POST",
-                    body: {
-                        email: newPartnerEmail.value.trim().toLowerCase(),
-                    },
+                    body: { email: partnerInput, region: props.student?.region },
                 });
 
                 if (!signUpResponse.success || !signUpResponse.user_id) {
@@ -654,79 +661,56 @@ const modifyPlan = async () => {
                 }
 
                 partnerWasCreated = Boolean(signUpResponse.created);
-
-                resolvedPartner = {
+                newPartner.value = {
                     user_id: signUpResponse.user_id,
                     first_name: "",
                     last_name: "",
-                    email: signUpResponse.email ?? newPartnerEmail.value.trim().toLowerCase(),
+                    email: signUpResponse.email ?? partnerInput,
                     enabled: true,
                     region: props.student?.region ?? 13,
                 };
-                newPartner.value = resolvedPartner;
             }
 
-            payload = {
-                ...payload,
+            await updatePlan("/admin/credit/dupla-partner", {
+                transaction_id: planId,
                 old_partner_id: props.plan?.linked_user?.id ?? null,
-                new_partner_user_id: newPartner.value?.user_id ?? null,
-                new_partner_email: resolvedPartner?.email ?? newPartnerEmail.value.trim().toLowerCase(),
-            };
+                new_partner_user_id: newPartner.value.user_id,
+                new_partner_email: newPartner.value.email,
+            });
         }
 
-        const response = await $fetch<APIResponse>(
-            props.plan?.format_credit === "Dupla"
-                ? `${runtimeConfig.public.apiBase}/admin/credit/dupla-partner`
-                : `${runtimeConfig.public.apiBase}/admin/students/credits/expiration`,
-            {
-                method: "PUT",
-                credentials: "include",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify(payload),
-            },
-        );
+        toast.success("Se actualizó correctamente");
+        closeModal();
 
-        if (!response.success) {
-            toast.error(response.message);
-        } else {
-            toast.success("Se actualizó correctamente");
-            closeModal();
+        if (partnerChanged) {
+            const partnerEmail = newPartner.value?.email ?? partnerInput;
+            const ownerEmail = props.student?.email ?? "";
+            const removedPartnerEmail = previousPartner.trim().toLowerCase();
 
-            await new Promise((resolve) => setTimeout(resolve, 250));
-            if (props.plan?.format_credit === "Dupla") {
-                const partnerEmail = newPartner.value?.email ?? newPartnerEmail.value.trim().toLowerCase();
-                const ownerEmail = props.student?.email ?? "";
-                const removedPartnerEmail = previousPartner.trim().toLowerCase();
-
-                try {
-                    if (partnerEmail) {
-                        if (partnerWasCreated) {
-                            await sendDuplaCreationEmail(partnerEmail);
-                        } else {
-                            await sendDuplaAddedEmail(
-                                partnerEmail,
-                                `${props.student?.first_name ?? ""} ${props.student?.last_name ?? ""}`.trim() || ownerEmail,
-                            );
-                        }
-                    }
-
-                    if (removedPartnerEmail && removedPartnerEmail !== partnerEmail) {
-                        await sendDuplaRemovedEmail(removedPartnerEmail);
-                    }
-
-                    if (ownerEmail) {
-                        await sendDuplaAdminModificationEmail(ownerEmail);
-                    }
-                } catch (emailError) {
-                    console.error("Error al enviar correos de dupla:", emailError);
+            try {
+                if (partnerWasCreated) {
+                    await sendDuplaCreationEmail(partnerEmail);
+                } else {
+                    await sendDuplaAddedEmail(
+                        partnerEmail,
+                        `${props.student?.first_name ?? ""} ${props.student?.last_name ?? ""}`.trim() || ownerEmail,
+                    );
                 }
+
+                if (removedPartnerEmail && removedPartnerEmail !== partnerEmail) {
+                    await sendDuplaRemovedEmail(removedPartnerEmail);
+                }
+
+                if (ownerEmail) {
+                    await sendDuplaAdminModificationEmail(ownerEmail);
+                }
+            } catch (emailError) {
+                console.error("Error al enviar correos de dupla:", emailError);
             }
         }
-    } catch (error) {
+    } catch (error: any) {
         console.error(error);
-        toast.error("Ocurrió un error al actualizar la dupla");
+        toast.error(error?.data?.message ?? error?.message ?? "Ocurrió un error al actualizar el plan");
     } finally {
         modifyPlanLoading.value = false;
     }

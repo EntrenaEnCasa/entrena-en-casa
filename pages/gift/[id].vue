@@ -69,6 +69,7 @@ interface SignUpResponse {
         email: string;
         user_type: 0 | 1 | 2;
     }
+    abort_token?: string;
 }
 interface CheckoutResponse {
     success: boolean;
@@ -100,7 +101,16 @@ const plan = computed(() => {
     }
     return null;
 });
-const giftData = ref({
+const giftData = ref<{
+    plan_id: number;
+    user_id: number;
+    recipient_email: string;
+    sender_name: string;
+    sender_email: string;
+    has_account: boolean;
+    flowOrder: number;
+    abort_token?: string;
+}>({
     plan_id: Number(route.params.id), // Convert plan_id to a number
     user_id: 0,
     recipient_email: "",
@@ -135,6 +145,7 @@ const handleGiftPlan = async () => {
         if (signUpResponse.data.value && signUpResponse.data.value.success) {
             giftData.value.has_account = false;
             giftData.value.user_id = signUpResponse.data.value?.user.user_id ?? 0;
+            giftData.value.abort_token = signUpResponse.data.value?.abort_token;
         } else {
 
             giftStore.clearGiftTransaction();

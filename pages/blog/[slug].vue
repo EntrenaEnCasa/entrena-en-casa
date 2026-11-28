@@ -108,7 +108,8 @@
 
             <!-- CTA Components -->
             <div class="mt-12">
-              <div v-show="post.cta.type === 'contact'">
+              <!-- El newsletter aún no existe: esos artículos muestran el formulario de contacto -->
+              <div v-show="post.cta.type === 'contact' || post.cta.type === 'newsletter'">
                 <CtaContactForm
                   :title="post.cta.title"
                   :description="post.cta.description"
@@ -130,12 +131,6 @@
               </div>
               <div v-show="post.cta.type === 'sales'">
                 <CtaSalesWhatsApp
-                  :title="post.cta.title"
-                  :description="post.cta.description"
-                />
-              </div>
-              <div v-show="post.cta.type === 'newsletter'">
-                <CtaNewsletter
                   :title="post.cta.title"
                   :description="post.cta.description"
                 />

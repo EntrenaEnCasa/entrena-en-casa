@@ -58,11 +58,6 @@
 </template>
 
 <script lang="ts" setup>
-interface UserAPIResponse extends APIResponse {
-    user: User;
-}
-const runtimeConfig = useRuntimeConfig();
-const authStore = useAuthStore();
 
 const formData = reactive({
     firstName: "",
@@ -140,40 +135,21 @@ const register = async () => {
     saveUserDataLoading.value = true;
 
     try {
-        const response = await $fetch<UserAPIResponse>(`/api/auth/professional/sign-up`, {
+        const response = await $fetch<APIResponse>(`/api/auth/professional/sign-up`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
+            body: {
                 first_name: formData.firstName,
                 last_name: formData.lastName,
                 email: formData.email,
                 password: formData.password,
                 title: formData.title,
-            }),
+            },
         });
 
         if (response.success) {
-            const responseNotification = await $fetch<APIResponse>(
-                `/api/auth/professional/send-notification-email`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        first_name: formData.firstName,
-                        last_name: formData.lastName,
-                        title: formData.title,
-                        email: formData.email,
-
-                    }),
-                },
-            );
-            toast.success(response.message);
-            authStore.signUp(response.user);
-            router.push("/professional/dashboard/home");
+            // La cuenta queda pendiente de aprobación: no se inicia sesión.
+            toast.success(response.message, { timeout: 8000 });
+            router.push("/professional/auth/login");
         } else {
             toast.error(response.message);
         }

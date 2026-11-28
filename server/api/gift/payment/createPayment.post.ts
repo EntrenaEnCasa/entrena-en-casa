@@ -55,7 +55,7 @@ export default defineEventHandler(async (event) => {
             apiKey: config.flowApiKey,
             currency: "CLP",
             subject: "Compra de Plan de Regalo - Entrena en Casa",
-            commerceOrder: Math.floor(Math.random() * (2000 - 1100 + 1)) + 1100,
+            commerceOrder: `GIFT-${user_id}-${Date.now()}`, // único por compra
             urlConfirmation: `${config.public.nuxtApiBase}/api/gift/payment/confirm`,
             urlReturn: `${config.public.nuxtApiBase}/gift/paymentStatus`,
             optional: JSON.stringify({

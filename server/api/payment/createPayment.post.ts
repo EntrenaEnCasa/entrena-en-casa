@@ -5,6 +5,8 @@ export default defineEventHandler(async (event) => {
         email: string;
         user_ids: number[];
         plan_id: number;
+        region?: number;
+        dupla_email?: string;
     }
 
     interface FlowResponse {
@@ -24,7 +26,8 @@ export default defineEventHandler(async (event) => {
         };
     }
 
-    const { email, user_ids, plan_id } = await readBody<Body>(event);
+    const { email, user_ids, plan_id, region, dupla_email } = await readBody<Body>(event);
+    const duplaEmail = dupla_email?.trim().toLowerCase() ?? "";
     let amount = null;
 
     const config = useRuntimeConfig();
@@ -43,10 +46,14 @@ export default defineEventHandler(async (event) => {
             },
         );
 
-        console.log("get plan success");
         amount = response.Plan.price;
+
+        // La cuenta de la dupla se crea al confirmarse el pago; aquí solo se valida el correo.
+        if (response.Plan.format_credit === "Dupla") {
+            const message = await validateDuplaEmail(duplaEmail, email);
+            if (message) return { success: false, message };
+        }
     } catch (error) {
-        console.log("get plan error");
         console.log(error);
         setResponseStatus(event, 400);
         return {
@@ -62,18 +69,18 @@ export default defineEventHandler(async (event) => {
             apiKey: config.flowApiKey,
             currency: "CLP",
             subject: "Compra de plan - Entrena en Casa",
-            commerceOrder: Math.floor(Math.random() * (2000 - 1100 + 1)) + 1100,
+            commerceOrder: `EEC-${user_ids[0]}-${Date.now()}`, // único por compra
             urlConfirmation: `${config.public.nuxtApiBase}/api/payment/confirm`,
             urlReturn: `${config.public.nuxtApiBase}/user/dashboard/paymentStatus`,
             optional: JSON.stringify({
                 user_ids: userIdsString,
                 plan_id: plan_id,
+                ...(duplaEmail ? { dupla_email: duplaEmail, region: region ?? 13 } : {}),
             }),
         },
         config.flowSecretKey,
     );
 
-    console.log(formData);
 
     try {
         const response = await $fetch<FlowResponse>(`${config.flowHosting}/api/payment/create`, {

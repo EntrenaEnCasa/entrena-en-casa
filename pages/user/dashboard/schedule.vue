@@ -460,7 +460,6 @@ const { flyTo, calculateDurationBasedOnDistance, calculateDistance } = useMapInt
 const runtimeConfig = useRuntimeConfig();
 const userStore = useUserStore();
 const toast = useToast();
-const DEBUG_TIME_DIAGNOSTICS = true;
 
 const isOnline = ref(false);
 const professionals = ref([]);
@@ -471,35 +470,6 @@ const toLocalDateString = (value) => {
     const month = String(date.getMonth() + 1).padStart(2, "0");
     const day = String(date.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
-};
-
-const logScheduleDiagnostics = (source, requestBody, response) => {
-    if (!DEBUG_TIME_DIAGNOSTICS) return;
-
-    const rows = [];
-    const professionalsList = response?.professionals || [];
-
-    professionalsList.forEach((professional) => {
-        const sessions = professional?.sessions || [];
-        sessions.forEach((session) => {
-            rows.push({
-                source,
-                professional_id: professional?.user_id,
-                professional_name: `${professional?.first_name || ""} ${professional?.last_name || ""}`.trim(),
-                session_id: session?.session_info?.session_id,
-                event_id: session?.event_id,
-                date: session?.date,
-                start_time: session?.start_time,
-                end_time: session?.end_time,
-                format: session?.session_info?.format,
-                modality: session?.session_info?.modality,
-            });
-        });
-    });
-
-    console.groupCollapsed(`[TIME-DIAG][${source}] start_date=${requestBody?.start_date} tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}`);
-    console.table(rows);
-    console.groupEnd();
 };
 
 const filteredProfessionals = computed(() => {
@@ -832,10 +802,8 @@ const getInPersonSessions = async () => {
 
         if (response.success) {
             professionals.value = response.professionals;
-            logScheduleDiagnostics("student/sessions/in-person", body, response);
         } else {
             professionals.value = [];
-            logScheduleDiagnostics("student/sessions/in-person", body, response);
             toast.error(response.message);
         }
     } catch (error) {
@@ -861,8 +829,6 @@ const getOnlineSessions = async () => {
             credentials: "include",
             body: body,
         });
-
-        logScheduleDiagnostics("student/sessions/online", body, response);
 
         if (response.success) {
             professionals.value = response.professionals;
