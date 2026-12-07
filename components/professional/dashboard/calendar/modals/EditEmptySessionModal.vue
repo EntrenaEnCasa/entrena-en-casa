@@ -49,6 +49,12 @@
                                         :selectedFormat="modal.data.selectedFormat"
                                     />
                                 </label>
+                                <CommonAvailableToggle
+                                    v-model="available"
+                                    :disabled="availableLocked"
+                                    :hint="availableHint"
+                                    class="mt-3"
+                                />
                             </div>
                         </div>
                         <div
@@ -141,6 +147,7 @@
 const emit = defineEmits(['modal-closed'])
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
+import { useAvailableToggle } from "~/composables/sessions/useAvailableToggle";
 
 interface ModalData {
     data: {
@@ -152,6 +159,7 @@ interface ModalData {
         locationCoordinates: number[];
         removeSessionLoading: boolean;
         updateSessionLoading: boolean;
+        available: boolean;
     };
     openModal: () => void;
     closeModal: () => void;
@@ -229,6 +237,19 @@ const props = defineProps<{
     modal: ModalData;
 }>();
 
+// "Admite más estudiantes". Aquí los estudiantes se validan en el backend al guardar,
+// así que cuentan los que están en la lista.
+const {
+    available,
+    locked: availableLocked,
+    hint: availableHint,
+    reset: resetAvailable,
+} = useAvailableToggle(
+    computed(() => props.modal.data.selectedFormat),
+    computed(() => props.modal.data.clients.length),
+);
+watch(available, (value) => (props.modal.data.available = value), { immediate: true });
+
 watch(
     [() => props.modal.data.selectedModality, () => props.modal.data.selectedFormat],
     ([newModality, newFormat]) => {
@@ -239,6 +260,7 @@ watch(
 );
 
 const handleOpenModal = () => {
+    resetAvailable(props.modal.data.available); // valor guardado de la sesión
     if (modalRef.value) {
         modalRef.value.openModal();
     } else {

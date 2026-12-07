@@ -61,6 +61,12 @@
                             :validationPending="validationPending"
                         />
                     </label>
+                    <CommonAvailableToggle
+                        v-model="available"
+                        :disabled="availableLocked"
+                        :hint="availableHint"
+                        class="mt-3"
+                    />
                 </div>
                 <div class="min-w-full">
                     <div
@@ -160,6 +166,7 @@ const toast = useToast();
 
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
+import { useAvailableToggle } from "~/composables/sessions/useAvailableToggle";
 
 interface CustomGeocoder {
     updateSearchTerm: (term: string) => void;
@@ -328,6 +335,16 @@ const validateForm = () => {
     return true;
 };
 
+// "Admite más estudiantes": solo cuentan los estudiantes ya validados y con crédito seleccionado.
+const validStudentCount = computed(
+    () => sessionInfo.value.students.filter((student) => student.is_valid && student.selected_transaction_id).length,
+);
+const {
+    available,
+    locked: availableLocked,
+    hint: availableHint,
+} = useAvailableToggle(computed(() => sessionInfo.value.format), validStudentCount);
+
 const canCreateSession = computed(() => {
     if (!sessionInfo.value) return false;
 
@@ -346,27 +363,34 @@ const canCreateSession = computed(() => {
     return validateForm() && !hasValidationErrors && !missingTransaction && !hasInvalidPersonalizedSelection;
 });
 
-const appendDuplaPartner = (student: SessionStudentSelection) => {
-    if (!student.is_dupla || !student.dupla_user) return;
+// Marca al titular según el crédito elegido y, si es Dupla, agrega el chip de su pareja a `students`.
+const appendDuplaPartner = (students: SessionStudentSelection[], student: SessionStudentSelection) => {
+    const partner = buildDuplaPartner(student as ValidationStudent);
+    student.is_dupla = Boolean(partner);
+    student.dupla_user = partner
+        ? { user_id: partner.user_id, first_name: partner.first_name, last_name: partner.last_name, email: partner.email }
+        : null;
 
-    const alreadyExists = sessionInfo.value?.students.some(
-        (currentStudent) => currentStudent.user_id === student.dupla_user?.user_id,
-    );
+    if (partner && !students.some((current) => current.user_id === partner.user_id)) {
+        students.push(partner);
+    }
+};
 
-    if (alreadyExists || !sessionInfo.value) return;
+// Rehace los chips de pareja a partir del crédito elegido de cada titular (al elegir o cambiar la opción del selector).
+const syncDuplaPartners = () => {
+    if (!sessionInfo.value) return;
 
-    sessionInfo.value.students.push({
-        user_id: student.dupla_user.user_id,
-        first_name: student.dupla_user.first_name ?? "",
-        last_name: student.dupla_user.last_name ?? "",
-        email: student.dupla_user.email,
-        is_valid: true,
-        error_message: "",
-        valid_transactions: [],
-        selected_transaction_id: student.selected_transaction_id,
-        is_dupla: true,
-        dupla_parent_user_id: student.user_id,
-        dupla_user: null,
+    const primaries = sessionInfo.value.students.filter((student) => !student.dupla_parent_user_id);
+    const next = [...primaries];
+    primaries.forEach((student) => appendDuplaPartner(next, student));
+
+    const sameIds = next.map((s) => s.user_id).join(",") === sessionInfo.value.students.map((s) => s.user_id).join(",");
+    if (sameIds) return;
+
+    syncingValidation.value = true;
+    sessionInfo.value.students = next;
+    nextTick(() => {
+        syncingValidation.value = false;
     });
 };
 
@@ -409,16 +433,35 @@ const removeStudentPair = (userId: number) => {
     });
 };
 
+// Se revalida todo al cambiar formato, modalidad, fecha u hora (los créditos y choques de horario pueden ser otros),
+// o al agregar/quitar un titular. Agregar o quitar la pareja de una dupla no revalida.
 watch(
     () => [
         sessionInfo.value?.format,
         sessionInfo.value?.modality,
-        sessionInfo.value?.students.map((student) => student.user_id).join(","),
+        sessionInfo.value?.date,
+        formattedStartTime.value,
+        sessionInfo.value?.students
+            .filter((student) => !student.dupla_parent_user_id)
+            .map((student) => student.user_id)
+            .join(","),
     ],
     async () => {
         if (!syncingValidation.value && sessionInfo.value?.students.length) {
             await validateStudents();
         }
+    },
+);
+
+// Al elegir o cambiar el crédito en el selector, aparece o desaparece la pareja de dupla.
+watch(
+    () =>
+        sessionInfo.value?.students
+            .filter((student) => !student.dupla_parent_user_id)
+            .map((student) => `${student.user_id}:${student.selected_transaction_id ?? ""}`)
+            .join("|"),
+    () => {
+        if (!syncingValidation.value) syncDuplaPartners();
     },
 );
 
@@ -445,19 +488,9 @@ const syncValidatedStudents = (validatedStudents: SessionStudentSelection[]) => 
         };
     });
 
-    validatedStudents.forEach((student) => {
-        const duplaPartner = buildDuplaPartner(student as ValidationStudent);
-
-        if (!duplaPartner) return;
-
-        const partnerExists = sessionInfo.value?.students.some(
-            (currentStudent) => currentStudent.user_id === duplaPartner.user_id,
-        );
-
-        if (!partnerExists && sessionInfo.value) {
-            sessionInfo.value.students.push(duplaPartner);
-        }
-    });
+    const withPartners = [...sessionInfo.value.students];
+    sessionInfo.value.students.forEach((student) => appendDuplaPartner(withPartners, student));
+    sessionInfo.value.students = withPartners;
 
     nextTick(() => {
         syncingValidation.value = false;
@@ -483,10 +516,15 @@ const validateStudents = async () => {
             method: "POST",
             credentials: "include",
             body: {
-                professional_id: professionals.value[0]?.user_id,
+                professional_id: professionals.value[0]?.user_id ?? null,
                 format: sessionInfo.value.format,
                 modality: sessionInfo.value.modality,
-                clients: sessionInfo.value.students.map((student) => student.user_id),
+                date: sessionInfo.value.date || null,
+                time: formattedStartTime.value || null,
+                // Solo titulares: si se enviara la pareja, volvería como un segundo estudiante principal.
+                clients: sessionInfo.value.students
+                    .filter((student) => !student.dupla_parent_user_id)
+                    .map((student) => student.user_id),
             },
         });
 
@@ -565,6 +603,7 @@ const createSession = async () => {
             })),
         coordinates: sessionInfo.value.coordinates,
         type: "session",
+        available: available.value,
     };
 
     try {

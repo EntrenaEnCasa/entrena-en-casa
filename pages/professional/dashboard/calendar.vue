@@ -774,6 +774,8 @@ const newEventModal = reactive({
       selectedModality: "Online",
       link: "",
       locationCoordinates: [],
+      // "Admite más estudiantes": lo controla AvailableToggle en NewEventModal.
+      available: true,
     },
     personalEvent: {
       clients: [],
@@ -798,6 +800,7 @@ const newEventModal = reactive({
     newEventModal.data.manualSession.selectedFormat = "Personalizado";
     newEventModal.data.manualSession.selectedModality = "Online";
     newEventModal.data.manualSession.link = "";
+    newEventModal.data.manualSession.available = true;
     newEventModal.data.personalEvent.clients = [];
     newEventModal.data.personalEvent.selectedFormat = "Grupal";
     newEventModal.data.personalEvent.additionalInfo = "";
@@ -980,6 +983,7 @@ const newEventModal = reactive({
         })),
         type: "manual_session", // "manual session en caso de Nuevo entrenamiento"
         coordinates: sessionCoordinates,
+        available: newEventModal.data.manualSession.available,
       };
 
       try {
@@ -1101,6 +1105,36 @@ watch(
   },
 );
 
+// Quita la validación de los estudiantes indicados (y sus parejas automáticas) para que se validen de nuevo.
+const clearClientValidation = (clients, shouldClear = () => true) => {
+  const cleared = new Set(clients.filter((c) => !c.dupla_parent_user_id && shouldClear(c)).map((c) => c.user_id));
+  return clients
+    .filter((client) => !client.dupla_parent_user_id || !cleared.has(client.dupla_parent_user_id))
+    .map((client) =>
+      cleared.has(client.user_id)
+        ? { ...client, is_valid: null, error_message: "", valid_options: [], selected_transaction_id: null, is_dupla: false, dupla_user: null, linked_user: null }
+        : client,
+    );
+};
+
+// Al cambiar formato, modalidad, fecha u hora, los créditos (y los choques de horario) pueden ser otros: se valida todo de nuevo.
+watch(
+  () => [
+    newEventModal.data.manualSession.selectedFormat,
+    newEventModal.data.manualSession.selectedModality,
+    formattedStartTime.value,
+    dayNavigationStore.selectedDate ? new Date(dayNavigationStore.selectedDate).toDateString() : "",
+  ],
+  () => {
+    const session = newEventModal.data.manualSession;
+    if (session.clients.length === 0) return;
+    session.clients = clearClientValidation(session.clients);
+    newEventModal.data.hasValidatedStudents = false;
+    newEventModal.data.validationErrors = [];
+  },
+);
+
+
 const infoEventHandler = reactive({
   handleClick: (event) => {
     sessionDetailsModal.handleClick(event);
@@ -1132,6 +1166,7 @@ const editEmptySessionModal = reactive({
     locationCoordinates: [],
     removeSessionLoading: false,
     updateSessionLoading: false,
+    available: true,
   },
   openModal: () => {
     if (editEmptySessionModalRef.value) {
@@ -1150,6 +1185,7 @@ const editEmptySessionModal = reactive({
     editEmptySessionModal.data.link = event.session_info.link;
     editEmptySessionModal.data.event = event;
     editEmptySessionModal.data.clients = event.clients ? [...event.clients] : [];
+    editEmptySessionModal.data.available = Number(event.session_info.available ?? 1) === 1;
     
     // Actualizar el store TimeRange con las horas del evento
     updateSelectedStartTimeFromString(event.start_time);
@@ -1203,6 +1239,7 @@ const editEmptySessionModal = reactive({
       clients: clientsIDs,
       link: link,
       ...(editEmptySessionModal.data.selectedModality === "Presencial" ? { coordinates } : {}),
+      available: editEmptySessionModal.data.available,
     };
 
     try {
@@ -1268,6 +1305,7 @@ const editManualSessionModal = reactive({
     locationCoordinates: [],
     removeSessionLoading: false,
     updateSessionLoading: false,
+    available: true,
   },
   openModal: () => {
     if (editManualSessionModalRef.value) {
@@ -1284,6 +1322,7 @@ const editManualSessionModal = reactive({
     editManualSessionModal.data.selectedEventType = event.type;
     editManualSessionModal.data.clients = event.clients ? [...event.clients] : []; // Create a new array
     editManualSessionModal.data.originalClients = event.clients ? [...event.clients] : [];
+    editManualSessionModal.data.available = Number(event.session_info.available ?? 1) === 1;
     editManualSessionModal.data.selectedFormat = event.session_info.format;
     editManualSessionModal.data.selectedModality = event.session_info.modality;
     editManualSessionModal.data.link = event.session_info.link;
@@ -1339,6 +1378,7 @@ const editManualSessionModal = reactive({
               time: formattedStartTime.value,
               format: editManualSessionModal.data.selectedFormat,
               modality: editManualSessionModal.data.selectedModality,
+              session_id: event.session_info.session_id, // la propia sesión no cuenta como choque de horario
               clients: addedClients.map((client) => client.user_id),
             },
           },
@@ -1449,6 +1489,7 @@ const editManualSessionModal = reactive({
         timezone: "America/Santiago",
         added_clients: addedClientsPayload,
         removed_clients: removedClients,
+        available: editManualSessionModal.data.available,
       };
 
       const response = await $fetch(`${runtimeConfig.public.apiBase}/professional/session/edit`, {
@@ -1502,6 +1543,17 @@ const editManualSessionModal = reactive({
     }
   },
 });
+// En la edición, si cambia el formato o la modalidad, los estudiantes nuevos se validan de nuevo al guardar.
+watch(
+  () => [editManualSessionModal.data.selectedFormat, editManualSessionModal.data.selectedModality],
+  (current, previous) => {
+    const data = editManualSessionModal.data;
+    if (!data.event || !previous?.[0] || (current[0] === previous[0] && current[1] === previous[1])) return;
+    const originalIds = new Set((data.originalClients ?? []).map((client) => client.user_id));
+    data.clients = clearClientValidation(data.clients, (client) => !originalIds.has(client.user_id));
+  },
+);
+
 
 const editPersonalEventModal = reactive({
   data: {

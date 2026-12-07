@@ -394,32 +394,37 @@ const toChileDate = (iso: string) => iso.split("-").reverse().join("-");
 
 const fullName = (s: ReportStudent) => [s.first_name, s.last_name].filter(Boolean).join(" ");
 
-// En una dupla, cada integrante va en una tarjeta interior con este margen respecto del chip.
-const MEMBER_INSET = 1.4;
+// Espacios dentro del chip de dupla (mm): tras el título, y entre un integrante y otro (más pequeño).
+const GAP_AFTER_TITLE = 2.2;
+const GAP_BETWEEN_MEMBERS = 1.2;
 
-type ChipLine = { text: string; bold: boolean; tag?: boolean; member?: number };
+type ChipLine = { text: string; bold: boolean; tag?: boolean; gapBefore: number };
 
 // Líneas de cada chip: solo los datos que existen, sin rellenos como "null" o "Sin datos".
-// En duplas, cada línea indica a qué integrante pertenece (member) y entre integrantes queda una línea libre.
+// Dupla: título, espacio, integrante 1, espacio menor, integrante 2 (todo en el mismo recuadro verde).
 const chipLines = (doc: jsPDF, group: ReportSession["groups"][number], width: number) => {
     const lines: ChipLine[] = [];
-    const push = (text: string, bold: boolean, extra: Partial<ChipLine> = {}, w = width) => {
+    let pendingGap = 0;
+    const push = (text: string, bold: boolean, tag = false) => {
         doc.setFont("helvetica", bold ? "bold" : "normal");
         doc.setFontSize(7.5);
-        for (const part of doc.splitTextToSize(text, w) as string[]) {
-            if (part) lines.push({ text: part, bold, ...extra });
+        for (const part of doc.splitTextToSize(text, width) as string[]) {
+            if (!part) continue;
+            lines.push({ text: part, bold, tag, gapBefore: pendingGap });
+            pendingGap = 0;
         }
     };
-    if (group.dupla) push("DUPLA · 1 crédito para ambos", true, { tag: true });
+    if (group.dupla) {
+        push("DUPLA", true, true);
+        pendingGap = GAP_AFTER_TITLE;
+    }
     group.students.forEach((st, i) => {
-        const member = group.dupla ? i : undefined;
-        const w = group.dupla ? width - MEMBER_INSET * 2 : width;
-        if (group.dupla && i > 0) lines.push({ text: "", bold: false }); // separación entre integrantes
+        if (i > 0) pendingGap = GAP_BETWEEN_MEMBERS;
         const name = fullName(st);
         const contact = [st.email, st.phone].filter(Boolean).join(" · ");
-        if (name) push(name, true, { member }, w);
-        if (contact) push(contact, false, { member }, w);
-        if (!name && !contact) push("—", false, { member }, w);
+        if (name) push(name, true);
+        if (contact) push(contact, false);
+        if (!name && !contact) push("—", false);
     });
     doc.setFont("helvetica", "normal");
     return lines;
@@ -505,22 +510,28 @@ const buildReportPdf = async (report: ApiResponseReport["data"]) => {
 
     // Detalle tipo cartola: de la sesión más antigua a la más reciente
     const studentsCol = 82;
-    const chipPad = 1.6;
-    const chipTextW = studentsCol - 4 - chipPad * 2;
+    const chipPad = 1.6; // margen interior del chip
+    const chipGap = 1.6; // separación entre chips
+    const cellPad = 2;
+    const chipTextW = studentsCol - cellPad * 2 - chipPad * 2;
     const lineH = (7.5 * doc.getLineHeightFactor()) / doc.internal.scaleFactor;
     const chipsByRow = report.sessions.map((s) => s.groups.map((g) => chipLines(doc, g, chipTextW)));
+    const chipHeight = (lines: ChipLine[]) => chipPad * 2 + lines.reduce((acc, l) => acc + l.gapBefore + lineH, 0) - lineH * 0.2;
+    // Alto de la celda Alumnos: chips + separaciones + márgenes de la celda.
+    const rowHeight = (row: ChipLine[][]) =>
+        cellPad * 2 + row.reduce((acc, lines) => acc + chipHeight(lines), 0) + chipGap * Math.max(row.length - 1, 0);
 
     autoTable(doc, {
         startY: (doc as any).lastAutoTable.finalY + 8,
         margin: { left: margin, right: margin },
         head: [["#", "Fecha", "Hora", "Sesión", "Alumnos", "Créditos"]],
-        // La columna Alumnos lleva líneas de relleno para reservar el alto; el contenido se dibuja como chips.
+        // La columna Alumnos va vacía con su alto reservado (minCellHeight); los chips se dibujan en didDrawCell.
         body: report.sessions.map((s, i) => [
             i + 1,
             toChileDate(s.date),
             s.time,
             `${s.type}\n${s.modality}`,
-            chipsByRow[i].map((lines) => lines.map(() => " ").join("\n")).join("\n \n"),
+            "",
             s.credits,
         ]),
         foot: [["", "", "", "", "Total de créditos", report.total_credits]],
@@ -533,46 +544,40 @@ const buildReportPdf = async (report: ApiResponseReport["data"]) => {
             0: { cellWidth: 8, halign: "right", textColor: MUTED },
             1: { cellWidth: 22 },
             2: { cellWidth: 14 },
-            4: { cellWidth: studentsCol, fontSize: 7.5, cellPadding: { top: 2, right: 2, bottom: 3.5, left: 2 } },
+            4: { cellWidth: studentsCol, fontSize: 7.5 },
             5: { cellWidth: 17, halign: "right" },
         },
         didParseCell: (data) => {
             if (data.section === "foot" && data.column.index >= 4) data.cell.styles.halign = "right";
+            if (data.section === "body" && data.column.index === 4) {
+                data.cell.styles.minCellHeight = rowHeight(chipsByRow[data.row.index]);
+            }
         },
         didDrawCell: (data) => {
             if (data.section !== "body" || data.column.index !== 4) return;
             const groups = report.sessions[data.row.index].groups;
-            // El alto reservado es (líneas + separadores) × lineH; el margen del chip se descuenta del separador.
-            let cy = data.cell.y + 2 - chipPad / 2;
+            const x = data.cell.x + cellPad;
+            let cy = data.cell.y + cellPad;
             chipsByRow[data.row.index].forEach((lines, gi) => {
-                const h = lines.length * lineH + chipPad;
+                const h = chipHeight(lines);
                 const fill = groups[gi].dupla ? CHIP.dupla : CHIP.individual;
                 doc.setFillColor(fill[0], fill[1], fill[2]);
                 doc.setDrawColor(CHIP.border[0], CHIP.border[1], CHIP.border[2]);
-                doc.roundedRect(data.cell.x + 2, cy, studentsCol - 4, h, 1.5, 1.5, "FD");
-
-                // Dupla: una tarjeta blanca por integrante dentro del chip verde.
-                const top = (li: number) => cy + chipPad / 2 + lineH * li;
-                const members = new Set(lines.filter((l) => l.member !== undefined).map((l) => l.member as number));
-                members.forEach((m) => {
-                    const first = lines.findIndex((l) => l.member === m);
-                    const count = lines.filter((l) => l.member === m).length;
-                    doc.setFillColor(255, 255, 255);
-                    doc.roundedRect(data.cell.x + 2 + MEMBER_INSET, top(first) - 0.4, studentsCol - 4 - MEMBER_INSET * 2, count * lineH + 0.8, 1, 1, "FD");
-                });
+                doc.roundedRect(x, cy, studentsCol - cellPad * 2, h, 1.5, 1.5, "FD");
 
                 doc.setFontSize(7.5);
-                lines.forEach((line, li) => {
-                    if (!line.text) return;
+                let ly = cy + chipPad;
+                for (const line of lines) {
+                    ly += line.gapBefore;
                     doc.setFont("helvetica", line.bold ? "bold" : "normal");
                     if (line.tag) doc.setTextColor(...DUPLA_TAG);
                     else doc.setTextColor(...TEXT);
-                    const x = data.cell.x + 2 + chipPad + (line.member !== undefined ? MEMBER_INSET : 0);
-                    doc.text(line.text, x, top(li) + lineH * 0.78);
-                });
+                    doc.text(line.text, x + chipPad, ly + lineH * 0.78);
+                    ly += lineH;
+                }
                 doc.setTextColor(...TEXT);
                 doc.setFont("helvetica", "normal");
-                cy += h + Math.max(lineH - chipPad, 0.8);
+                cy += h + chipGap;
             });
         },
     });

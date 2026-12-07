@@ -78,6 +78,12 @@
                                     :selectedFormat="sessionInfo.format"
                                 />
                             </label>
+                            <CommonAvailableToggle
+                                v-model="available"
+                                :disabled="availableLocked"
+                                :hint="availableHint"
+                                class="mt-3"
+                            />
                         </div>
                         <div class=" ">
                             <div
@@ -175,6 +181,7 @@
 <script lang="ts" setup>
 import { useGeocoding } from "@/composables/maps/useGeocoding";
 import { useMapInteraction } from "@/composables/maps/useMapInteraction";
+import { useAvailableToggle } from "@/composables/sessions/useAvailableToggle";
 
 import { useToast } from "vue-toastification";
 
@@ -293,6 +300,20 @@ const props = defineProps<{
     loading: boolean;
 }>();
 
+// "Admite más estudiantes": cuentan los inscritos que se mantienen y los nuevos ya validados.
+const validStudentCount = computed(() => {
+    const originalIds = new Set(originalStudents.value.map((student) => student.user_id));
+    return (props.sessionInfo?.students ?? []).filter(
+        (student) => originalIds.has(student.user_id) || student.is_valid === true,
+    ).length;
+});
+const {
+    available,
+    locked: availableLocked,
+    hint: availableHint,
+    reset: resetAvailable,
+} = useAvailableToggle(computed(() => props.sessionInfo?.format ?? ""), validStudentCount);
+
 const addHour = (time: string) => {
     const [hours = 0, minutes = 0] = time.split(":").map(Number);
     const totalMinutes = (hours * 60 + minutes + 60) % (24 * 60);
@@ -319,6 +340,7 @@ watch(
         if (!info?.session_id) return;
 
         originalStudents.value = info.students.map((student) => ({ ...student }));
+        resetAvailable(Number(info.available ?? 1) === 1);
         if (!info.end_time) info.end_time = addHour(info.time);
 
         const coordinates = parseCoordinates(info.coordinates);
@@ -329,6 +351,76 @@ watch(
         }
     },
     { immediate: true },
+);
+
+// Estudiantes agregados en esta edición (no estaban inscritos y no son la pareja automática de una dupla).
+const addedPrimaries = () => {
+    const originalIds = new Set(originalStudents.value.map((student) => student.user_id));
+    return (props.sessionInfo?.students ?? []).filter(
+        (student) => !originalIds.has(student.user_id) && !student.dupla_parent_user_id,
+    );
+};
+
+// Si cambia el formato o la modalidad, los créditos ya validados de los estudiantes nuevos dejan de servir:
+// se borra su validación (y su pareja) para que se validen de nuevo al guardar.
+watch(
+    () => [props.sessionInfo?.format, props.sessionInfo?.modality],
+    (current, previous) => {
+        const info = props.sessionInfo;
+        if (!info || !previous?.[0] || (current[0] === previous[0] && current[1] === previous[1])) return;
+        const added = new Set(addedPrimaries().map((student) => student.user_id));
+        info.students = info.students
+            .filter((student) => !student.dupla_parent_user_id || !added.has(student.dupla_parent_user_id))
+            .map((student) =>
+                added.has(student.user_id)
+                    ? { ...student, is_valid: null, error_message: "", valid_transactions: [], selected_transaction_id: null, is_dupla: false, dupla_user: null }
+                    : student,
+            );
+    },
+);
+
+// Al elegir o cambiar el crédito de un estudiante nuevo, aparece o desaparece su pareja de dupla.
+watch(
+    () => addedPrimaries().map((student) => `${student.user_id}:${student.selected_transaction_id ?? ""}`).join("|"),
+    () => {
+        const info = props.sessionInfo;
+        if (!info) return;
+        const added = addedPrimaries();
+        const partnerFor = new Map<number, AdminSessionStudent>();
+        added.forEach((student) => {
+            const linkedUser = student.valid_transactions?.find(
+                (transaction) => transaction.transaction_id === student.selected_transaction_id,
+            )?.linked_user;
+            student.is_dupla = Boolean(linkedUser);
+            student.dupla_user = linkedUser
+                ? { user_id: linkedUser.id, first_name: linkedUser.first_name, last_name: linkedUser.last_name, email: linkedUser.email }
+                : null;
+            if (linkedUser) {
+                partnerFor.set(student.user_id, {
+                    user_id: linkedUser.id,
+                    first_name: linkedUser.first_name ?? "",
+                    last_name: linkedUser.last_name ?? "",
+                    email: linkedUser.email,
+                    is_valid: true,
+                    valid_transactions: [],
+                    selected_transaction_id: student.selected_transaction_id,
+                    is_dupla: true,
+                    dupla_parent_user_id: student.user_id,
+                });
+            }
+        });
+        const addedIds = new Set(added.map((student) => student.user_id));
+        // Se quitan las parejas de estudiantes nuevos y se agregan las que corresponden al crédito elegido.
+        const next = info.students.filter(
+            (student) => !student.dupla_parent_user_id || !addedIds.has(student.dupla_parent_user_id),
+        );
+        partnerFor.forEach((partner) => {
+            if (!next.some((student) => student.user_id === partner.user_id)) next.push(partner);
+        });
+        if (next.map((s) => s.user_id).join(",") !== info.students.map((s) => s.user_id).join(",")) {
+            info.students = next;
+        }
+    },
 );
 
 watch(
@@ -402,6 +494,9 @@ const updateSession = async () => {
                     professional_id: info.professional.user_id,
                     format: info.format,
                     modality: info.modality,
+                    date: info.date,
+                    time: info.time.slice(0, 5),
+                    session_id: info.session_id,
                     clients: addedStudents.map((student) => student.user_id),
                 },
             });
@@ -523,6 +618,7 @@ const updateSession = async () => {
             timezone: "America/Santiago",
             added_clients: addedClients,
             removed_clients: removedClients,
+            available: available.value,
         };
 
         const response = await $fetch<APIResponse>(

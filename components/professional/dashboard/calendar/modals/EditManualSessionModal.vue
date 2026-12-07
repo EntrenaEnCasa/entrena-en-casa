@@ -18,6 +18,12 @@
                                         :selectedFormat="modal.data.selectedFormat"
                                     />
                                 </label>
+                                <CommonAvailableToggle
+                                    v-model="available"
+                                    :disabled="availableLocked"
+                                    :hint="availableHint"
+                                    class="mt-3"
+                                />
                             </div>
 
                             <div class="col-span-2 grid gap-6 md:grid-cols-2">
@@ -142,6 +148,7 @@
 <script lang="ts" setup>
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
+import { useAvailableToggle } from "~/composables/sessions/useAvailableToggle";
 
 interface ModalData {
     data: {
@@ -154,6 +161,8 @@ interface ModalData {
         locationCoordinates: number[];
         removeSessionLoading: boolean;
         updateSessionLoading: boolean;
+        originalClients: any[];
+        available: boolean;
     };
     openModal: () => void;
     closeModal: () => void;
@@ -230,6 +239,21 @@ const props = defineProps<{
     modal: ModalData;
 }>();
 
+// "Admite más estudiantes": cuentan los inscritos que se mantienen y los nuevos ya validados.
+const {
+    available,
+    locked: availableLocked,
+    hint: availableHint,
+    reset: resetAvailable,
+} = useAvailableToggle(
+    computed(() => props.modal.data.selectedFormat),
+    computed(() => {
+        const originalIds = new Set((props.modal.data.originalClients ?? []).map((client) => client.user_id));
+        return props.modal.data.clients.filter((client) => originalIds.has(client.user_id) || client.is_valid === true).length;
+    }),
+);
+watch(available, (value) => (props.modal.data.available = value), { immediate: true });
+
 watch(
     () => props.modal.data.selectedModality,
     (newModality) => {
@@ -255,6 +279,7 @@ watch(markerCoordinates, (newCoordinates) => {
 });
 
 const handleOpenModal = () => {
+    resetAvailable(props.modal.data.available); // valor guardado de la sesión
     modalRef.value?.openModal();
 };
 

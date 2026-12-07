@@ -188,20 +188,41 @@ const formatOptionLabel = (option) => {
     return `${option.credit_type} ${option.format_credit} · ${modeLabel}${linkedLabel}`;
 };
 
+// Al elegir la opción de crédito: marca al titular y agrega o quita el chip de su pareja de dupla.
 const logSelection = (chip) => {
     const selectedOption = chip.valid_options?.find(
         (option) => option.transaction_id === chip.selected_transaction_id,
     );
+    const linkedUser = selectedOption?.linked_user ?? null;
 
-    chip.is_dupla = Boolean(selectedOption?.linked_user);
-    chip.dupla_user = selectedOption?.linked_user
+    chip.is_dupla = Boolean(linkedUser);
+    chip.dupla_user = linkedUser
         ? {
-              user_id: selectedOption.linked_user.id,
-              first_name: selectedOption.linked_user.first_name ?? null,
-              last_name: selectedOption.linked_user.last_name ?? null,
-              email: selectedOption.linked_user.email,
+              user_id: linkedUser.id,
+              first_name: linkedUser.first_name ?? null,
+              last_name: linkedUser.last_name ?? null,
+              email: linkedUser.email,
           }
         : null;
+
+    // Se quita la pareja anterior de este titular y, si el crédito es Dupla, se agrega la nueva.
+    const next = chips.value.filter((current) => current.dupla_parent_user_id !== chip.user_id);
+    if (linkedUser && !next.some((current) => current.user_id === linkedUser.id)) {
+        next.push({
+            user_id: linkedUser.id,
+            first_name: linkedUser.first_name ?? "",
+            last_name: linkedUser.last_name ?? "",
+            email: linkedUser.email,
+            is_valid: true,
+            error_message: "",
+            valid_options: [],
+            selected_transaction_id: chip.selected_transaction_id,
+            is_dupla: true,
+            dupla_parent_user_id: chip.user_id,
+            dupla_user: null,
+        });
+    }
+    chips.value = next;
 };
 
 const fetchResults = async () => {
@@ -310,8 +331,21 @@ const addChip = (student) => {
     results.value = [];
 };
 
+// Quitar a un estudiante de una dupla quita también al otro (titular o pareja), igual que en el admin.
 const removeChip = (index) => {
-    chips.value.splice(index, 1);
+    const target = chips.value[index];
+    if (!target) return;
+
+    const partnerId = target.dupla_user?.user_id ?? null;
+    const parentId = target.dupla_parent_user_id ?? null;
+
+    chips.value = chips.value.filter((chip) => {
+        if (chip.user_id === target.user_id) return false;
+        if (chip.dupla_parent_user_id === target.user_id) return false;
+        if (partnerId && chip.user_id === partnerId) return false;
+        if (parentId && chip.user_id === parentId) return false;
+        return true;
+    });
 };
 
 watch([searchTerm, filteredResults], () => {

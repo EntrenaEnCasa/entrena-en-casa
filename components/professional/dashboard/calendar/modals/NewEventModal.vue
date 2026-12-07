@@ -64,6 +64,13 @@
                                 />
                             </label>
 
+                            <CommonAvailableToggle
+                                v-model="available"
+                                :disabled="availableLocked"
+                                :hint="availableHint"
+                                class="col-span-2"
+                            />
+
                             <div class="col-span-2 grid gap-6 md:grid-cols-2">
                                 <label class="flex flex-col">
                                     <span class="mb-2 text-sm font-medium">Formato</span>
@@ -233,6 +240,7 @@
 const emit = defineEmits(['modal-closed'])
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
+import { useAvailableToggle } from "~/composables/sessions/useAvailableToggle";
 
 interface ModalData {
     data: {
@@ -277,6 +285,7 @@ interface ModalData {
             selectedModality: "Online" | "Presencial";
             link: string;
             locationCoordinates: number[];
+            available: boolean;
         };
         validationErrors?: string[];
         showConfirmation?: boolean;
@@ -370,6 +379,18 @@ const props = defineProps<{
     modal: ModalData;
 }>();
 
+// "Admite más estudiantes": solo cuentan los estudiantes ya validados con crédito compatible.
+const {
+    available,
+    locked: availableLocked,
+    hint: availableHint,
+    reset: resetAvailable,
+} = useAvailableToggle(
+    computed(() => props.modal.data.manualSession.selectedFormat),
+    computed(() => props.modal.data.manualSession.clients.filter((client) => client.is_valid === true).length),
+);
+watch(available, (value) => (props.modal.data.manualSession.available = value), { immediate: true });
+
 const modalPrimaryActionLabel = computed(() => {
     if (props.modal.data.showConfirmation) return "Confirmar creación";
 
@@ -424,6 +445,7 @@ watch(markerCoordinates, (newCoordinates) => {
 });
 
 const handleOpenModal = () => {
+    resetAvailable(true); // una sesión nueva parte abierta
     modalRef.value?.openModal();
 };
 
