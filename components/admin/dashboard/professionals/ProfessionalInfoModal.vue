@@ -95,10 +95,10 @@
                                                 {{ session.time }} hrs
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.format }}
+                                                {{ session.modality }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.modality }}
+                                                {{ session.format }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
                                                 {{ session.actual_assistant }}
@@ -143,10 +143,10 @@
                                                 {{ session.time }} hrs
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.format }}
+                                                {{ session.modality }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.modality }}
+                                                {{ session.format }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
                                                 {{ session.actual_assistant }}
@@ -220,34 +220,35 @@ const togglePastSessions = () => {
     isPastSessionsVisible.value = !isPastSessionsVisible.value;
 };
 
+interface ReportStudent {
+    first_name: string | null;
+    last_name: string | null;
+    email: string | null;
+    phone: string | null;
+}
+
+interface ReportSession {
+    session_id: number;
+    date: string;
+    time: string;
+    format: string;
+    modality: string;
+    type: string; // Grupal, Personalizado Individual o Personalizado Dupla
+    credits: number;
+    groups: { dupla: boolean; students: ReportStudent[] }[];
+}
+
 interface ApiResponseReport {
     success: boolean;
+    message?: string;
     data: {
-        professional: Professional;
+        professional: { user_id: number; first_name: string; last_name: string; title: string | null; email: string };
         start_date: string;
         end_date: string;
-        total_PP_credits: number;
-        total_PO_credits: number;
-        total_GP_credits: number;
-        total_GO_credits: number;
-        sessions: [
-            {
-                date: string;
-                time: string;
-                actual_assistant: number;
-                format: string;
-                modality: number;
-                students: [
-                    {
-                        first_name: string;
-                        last_name: string;
-                        email: string;
-                        phone: string;
-                    }
-                ];
-            }
-        ];
-
+        total_sessions: number;
+        total_credits: number;
+        summary: { type: string; modality: string; sessions: number; credits: number }[];
+        sessions: ReportSession[];
     };
 }
 
@@ -326,11 +327,11 @@ const enableUser = async () => {
         },
     );
     if (response.success) {
-        toast.success("Usuario deshabilitado");
+        toast.success("Usuario habilitado");
         modal.value?.closeModal();
         reloadNuxtApp();
     } else {
-        toast.error("Error al deshabilitar usuario");
+        toast.error("Error al habilitar usuario");
     }
 };
 
@@ -381,8 +382,229 @@ const resetPassword = async () => {
         toast.error("No se pudo enviar el correo de verificación");
     }
 };
+// ---------- Reporte en PDF ----------
+const BRAND: [number, number, number] = [0, 164, 232];
+const TEXT: [number, number, number] = [38, 50, 58];
+const MUTED: [number, number, number] = [102, 112, 122];
+const CHIP = { individual: [232, 246, 253], dupla: [238, 246, 221], border: [205, 220, 228] };
+const DUPLA_TAG: [number, number, number] = [92, 112, 10];
+
+// "2026-03-25" -> "25-03-2026"
+const toChileDate = (iso: string) => iso.split("-").reverse().join("-");
+
+const fullName = (s: ReportStudent) => [s.first_name, s.last_name].filter(Boolean).join(" ");
+
+// En una dupla, cada integrante va en una tarjeta interior con este margen respecto del chip.
+const MEMBER_INSET = 1.4;
+
+type ChipLine = { text: string; bold: boolean; tag?: boolean; member?: number };
+
+// Líneas de cada chip: solo los datos que existen, sin rellenos como "null" o "Sin datos".
+// En duplas, cada línea indica a qué integrante pertenece (member) y entre integrantes queda una línea libre.
+const chipLines = (doc: jsPDF, group: ReportSession["groups"][number], width: number) => {
+    const lines: ChipLine[] = [];
+    const push = (text: string, bold: boolean, extra: Partial<ChipLine> = {}, w = width) => {
+        doc.setFont("helvetica", bold ? "bold" : "normal");
+        doc.setFontSize(7.5);
+        for (const part of doc.splitTextToSize(text, w) as string[]) {
+            if (part) lines.push({ text: part, bold, ...extra });
+        }
+    };
+    if (group.dupla) push("DUPLA · 1 crédito para ambos", true, { tag: true });
+    group.students.forEach((st, i) => {
+        const member = group.dupla ? i : undefined;
+        const w = group.dupla ? width - MEMBER_INSET * 2 : width;
+        if (group.dupla && i > 0) lines.push({ text: "", bold: false }); // separación entre integrantes
+        const name = fullName(st);
+        const contact = [st.email, st.phone].filter(Boolean).join(" · ");
+        if (name) push(name, true, { member }, w);
+        if (contact) push(contact, false, { member }, w);
+        if (!name && !contact) push("—", false, { member }, w);
+    });
+    doc.setFont("helvetica", "normal");
+    return lines;
+};
+
+const loadLogo = async (): Promise<{ data: string; ratio: number } | null> => {
+    try {
+        const blob = await (await fetch("/logo-horizontal.png")).blob();
+        const data = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as string);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+        });
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const i = new Image();
+            i.onload = () => resolve(i);
+            i.onerror = reject;
+            i.src = data;
+        });
+        return { data, ratio: img.height / img.width };
+    } catch {
+        return null; // sin logo el reporte se genera igual
+    }
+};
+
+const buildReportPdf = async (report: ApiResponseReport["data"]) => {
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const pageW = doc.internal.pageSize.getWidth();
+    const margin = 14;
+    let y = 14;
+
+    // Cabecera
+    const logo = await loadLogo();
+    if (logo) {
+        doc.addImage(logo.data, "PNG", margin, y, 42, 42 * logo.ratio);
+    }
+    doc.setTextColor(...MUTED);
+    doc.setFontSize(8.5);
+    doc.text(`Emitido el ${new Date().toLocaleString("es-CL", { dateStyle: "long", timeStyle: "short" })}`, pageW - margin, y + 4, { align: "right" });
+    y += logo ? 42 * logo.ratio + 8 : 6;
+
+    doc.setTextColor(...TEXT);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.text("Reporte de sesiones realizadas", margin, y);
+    y += 7;
+
+    const { professional } = report;
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    const info: [string, string][] = [
+        ["Profesional", [professional.first_name, professional.last_name].filter(Boolean).join(" ")],
+        ["Título", professional.title ?? ""],
+        ["Correo", professional.email],
+        ["Período", `${toChileDate(report.start_date)} al ${toChileDate(report.end_date)}`],
+    ];
+    for (const [label, value] of info.filter(([, v]) => v)) {
+        doc.setFont("helvetica", "bold");
+        doc.text(`${label}:`, margin, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(value, margin + 24, y);
+        y += 5;
+    }
+    y += 3;
+
+    // Resumen por tipo de sesión
+    autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [["Tipo de sesión", "Modalidad", "Sesiones", "Créditos"]],
+        body: report.summary.map((r) => [r.type, r.modality, r.sessions, r.credits]),
+        foot: [["Total", "", report.total_sessions, report.total_credits]],
+        theme: "grid",
+        styles: { fontSize: 9, textColor: TEXT, cellPadding: 2 },
+        headStyles: { fillColor: BRAND, textColor: 255 },
+        footStyles: { fillColor: [241, 246, 248], textColor: TEXT, fontStyle: "bold" },
+        columnStyles: { 2: { halign: "right", cellWidth: 25 }, 3: { halign: "right", cellWidth: 25 } },
+        didParseCell: (data) => {
+            if (data.column.index >= 2) data.cell.styles.halign = "right";
+        },
+    });
+
+    // Detalle tipo cartola: de la sesión más antigua a la más reciente
+    const studentsCol = 82;
+    const chipPad = 1.6;
+    const chipTextW = studentsCol - 4 - chipPad * 2;
+    const lineH = (7.5 * doc.getLineHeightFactor()) / doc.internal.scaleFactor;
+    const chipsByRow = report.sessions.map((s) => s.groups.map((g) => chipLines(doc, g, chipTextW)));
+
+    autoTable(doc, {
+        startY: (doc as any).lastAutoTable.finalY + 8,
+        margin: { left: margin, right: margin },
+        head: [["#", "Fecha", "Hora", "Sesión", "Alumnos", "Créditos"]],
+        // La columna Alumnos lleva líneas de relleno para reservar el alto; el contenido se dibuja como chips.
+        body: report.sessions.map((s, i) => [
+            i + 1,
+            toChileDate(s.date),
+            s.time,
+            `${s.type}\n${s.modality}`,
+            chipsByRow[i].map((lines) => lines.map(() => " ").join("\n")).join("\n \n"),
+            s.credits,
+        ]),
+        foot: [["", "", "", "", "Total de créditos", report.total_credits]],
+        theme: "grid",
+        rowPageBreak: "avoid",
+        styles: { fontSize: 9, textColor: TEXT, cellPadding: 2, valign: "top" },
+        headStyles: { fillColor: BRAND, textColor: 255 },
+        footStyles: { fillColor: [241, 246, 248], textColor: TEXT, fontStyle: "bold" },
+        columnStyles: {
+            0: { cellWidth: 8, halign: "right", textColor: MUTED },
+            1: { cellWidth: 22 },
+            2: { cellWidth: 14 },
+            4: { cellWidth: studentsCol, fontSize: 7.5, cellPadding: { top: 2, right: 2, bottom: 3.5, left: 2 } },
+            5: { cellWidth: 17, halign: "right" },
+        },
+        didParseCell: (data) => {
+            if (data.section === "foot" && data.column.index >= 4) data.cell.styles.halign = "right";
+        },
+        didDrawCell: (data) => {
+            if (data.section !== "body" || data.column.index !== 4) return;
+            const groups = report.sessions[data.row.index].groups;
+            // El alto reservado es (líneas + separadores) × lineH; el margen del chip se descuenta del separador.
+            let cy = data.cell.y + 2 - chipPad / 2;
+            chipsByRow[data.row.index].forEach((lines, gi) => {
+                const h = lines.length * lineH + chipPad;
+                const fill = groups[gi].dupla ? CHIP.dupla : CHIP.individual;
+                doc.setFillColor(fill[0], fill[1], fill[2]);
+                doc.setDrawColor(CHIP.border[0], CHIP.border[1], CHIP.border[2]);
+                doc.roundedRect(data.cell.x + 2, cy, studentsCol - 4, h, 1.5, 1.5, "FD");
+
+                // Dupla: una tarjeta blanca por integrante dentro del chip verde.
+                const top = (li: number) => cy + chipPad / 2 + lineH * li;
+                const members = new Set(lines.filter((l) => l.member !== undefined).map((l) => l.member as number));
+                members.forEach((m) => {
+                    const first = lines.findIndex((l) => l.member === m);
+                    const count = lines.filter((l) => l.member === m).length;
+                    doc.setFillColor(255, 255, 255);
+                    doc.roundedRect(data.cell.x + 2 + MEMBER_INSET, top(first) - 0.4, studentsCol - 4 - MEMBER_INSET * 2, count * lineH + 0.8, 1, 1, "FD");
+                });
+
+                doc.setFontSize(7.5);
+                lines.forEach((line, li) => {
+                    if (!line.text) return;
+                    doc.setFont("helvetica", line.bold ? "bold" : "normal");
+                    if (line.tag) doc.setTextColor(...DUPLA_TAG);
+                    else doc.setTextColor(...TEXT);
+                    const x = data.cell.x + 2 + chipPad + (line.member !== undefined ? MEMBER_INSET : 0);
+                    doc.text(line.text, x, top(li) + lineH * 0.78);
+                });
+                doc.setTextColor(...TEXT);
+                doc.setFont("helvetica", "normal");
+                cy += h + Math.max(lineH - chipPad, 0.8);
+            });
+        },
+    });
+
+    // Pie de página en todas las hojas
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+        doc.setPage(p);
+        doc.setFontSize(8);
+        doc.setTextColor(...MUTED);
+        const footY = doc.internal.pageSize.getHeight() - 8;
+        doc.text("Entrena en Casa · Reporte de sesiones realizadas", margin, footY);
+        doc.text(`Página ${p} de ${pages}`, pageW - margin, footY, { align: "right" });
+    }
+
+    const safe = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w-]+/g, "_");
+    doc.save(`Reporte_${safe(professional.first_name)}_${safe(professional.last_name)}_${report.start_date}_${report.end_date}.pdf`);
+};
+
 const generateReport = async () => {
-    if (!props.professional) return;
+    if (!props.professional) {
+        toast.error("No has seleccionado un profesional válido, reintentalo nuevamente.");
+        return;
+    }
+    if (!startDate.value || !endDate.value) {
+        toast.error("Debes seleccionar una fecha de inicio y una fecha de término.");
+        return;
+    }
+    if (startDate.value > endDate.value) {
+        toast.error("La fecha de inicio no puede ser posterior a la fecha de término.");
+        return;
+    }
 
     try {
         const response = await $fetch<ApiResponseReport>(
@@ -398,50 +620,21 @@ const generateReport = async () => {
             },
         );
 
-        if (response.success) {
-            const { professional, start_date, end_date, total_PP_credits, total_PO_credits, total_GP_credits, total_GO_credits, sessions } = response.data;
-
-            const doc = new jsPDF();
-
-            // Título
-            doc.setFontSize(14);
-            doc.text(`Reporte de ${professional.first_name} ${professional.last_name}`, 14, 20);
-
-            // Información general
-            doc.setFontSize(10);
-            doc.text(`Período: ${start_date} - ${end_date}`, 14, 30);
-            doc.text(`Créditos Personalizados Presencial: ${total_PP_credits}`, 14, 40);
-            doc.text(`Créditos Personalizados Online: ${total_PO_credits}`, 14, 50);
-            doc.text(`Créditos Grupal Presencial: ${total_GP_credits}`, 14, 60);
-            doc.text(`Créditos Grupal Online: ${total_GO_credits}`, 14, 70);
-
-
-
-            // Tabla de sesiones
-            autoTable(doc, {
-                startY: 80,
-                head: [['Fecha', 'Hora Inicio',  'Formato', 'Modalidad', 'Estudiantes']],
-                body: sessions.map((s) => [
-                    s.date,
-                    s.time,
-                    s.format,
-                    s.modality,
-                    s.students.map(student => `-${student.first_name} ${student.last_name}\n${student.email}\n${student.phone}\n`)
-                ]),
-            });
-
-            // Generar y descargar el PDF
-            const fileName = `${professional.first_name}_${professional.last_name}_${start_date}_${end_date}.pdf`;
-            doc.save(fileName);
-
-            toast.success("Reporte generado y descargado exitosamente");
-            closeReportModal();
-        } else {
-            toast.error("Error al generar el reporte");
+        if (!response.success) {
+            toast.error(response.message || "Error al generar el reporte");
+            return;
         }
-    } catch (error) {
+        if (response.data.sessions.length === 0) {
+            toast.info("No hay sesiones realizadas con créditos cobrados en ese período.");
+            return;
+        }
+
+        await buildReportPdf(response.data);
+        toast.success("Reporte generado y descargado exitosamente");
+        closeReportModal();
+    } catch (error: any) {
         console.error(error);
-        toast.error("Error al generar el reporte");
+        toast.error(error?.data?.message || "Error al generar el reporte");
     }
 };
 const deleteUser = async () => {

@@ -90,10 +90,10 @@
                                                 {{ session.time }} hrs
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.format }}
+                                                {{ session.modality }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.modality }}
+                                                {{ session.format }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
                                                 <p>
@@ -144,10 +144,10 @@
                                                 {{ session.time }} hrs
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.format }}
+                                                {{ session.modality }}
                                             </td>
                                             <td class="whitespace-nowrap px-6 py-4">
-                                                {{ session.modality }}
+                                                {{ session.format }}
                                             </td>
 
                                             <td class="whitespace-nowrap px-6 py-4">
