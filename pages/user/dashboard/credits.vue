@@ -4,9 +4,18 @@
 
         <!-- Current Credits Section -->
         <div>
-            <div class="mb-2 flex items-center justify-end text-secondary">
-                <p class="mr-1 text-sm font-medium">¿Qué significa cada sesión?</p>
-                <Icon name="fa6-solid:circle-info" />
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-secondary">
+                <NuxtLink
+                    to="/user/dashboard/purchases"
+                    class="inline-flex items-center gap-2 rounded-md border border-secondary px-3 py-1.5 text-sm font-medium transition-colors hover:bg-secondary hover:text-white"
+                >
+                    <Icon name="fa6-solid:clock-rotate-left" />
+                    Ver historial de compras
+                </NuxtLink>
+                <div class="flex items-center">
+                    <p class="mr-1 text-sm font-medium">¿Qué significa cada sesión?</p>
+                    <Icon name="fa6-solid:circle-info" />
+                </div>
             </div>
 
             <div
@@ -44,7 +53,8 @@
                     </div>
                     <div v-show="!getCreditsLoading && (!creditsData || creditsData.credits.length === 0)
                         " class="text-center text-gray-600">
-                        <p>No tienes sesiones compradas</p>
+                        <p>No tienes sesiones disponibles.</p>
+                        <p class="text-sm text-gray-500">Elige un plan más abajo para seguir entrenando.</p>
                     </div>
                 </div>
             </div>

@@ -179,8 +179,7 @@
 
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { buildPurchaseReportPdf, type PurchaseRecord } from "~/composables/reports/usePurchaseReport";
 
 const toast = useToast();
 
@@ -189,18 +188,7 @@ interface PlansResponse extends APIResponse {
     credits: Plan[];
 }
 interface PurchaseResponse extends APIResponse {
-    purchases: Purchase[];
-}
-
-interface Purchase {
-    purchase_id: number;
-    purchase_date: string;
-    credit_type: string;
-    format_credit: string;
-    purchase_credits: number;
-    used_credits: number;
-    available_credits: number;
-    expiration_date: string;
+    purchases: PurchaseRecord[];
 }
 
 interface Plan {
@@ -424,55 +412,25 @@ const generatePurchaseReport = async () => {
             }
         );
 
-        if (response.success && response.purchases.length > 0) {
-            const purchases = response.purchases;
-
-            const doc = new jsPDF();
-
-            // Title
-            doc.setFontSize(18);
-            doc.text(`Reporte de compras de planes realizadas por ${props.student.first_name} ${props.student.last_name}`, 14, 20);
-
-            // General information
-            doc.setFontSize(12);
-            doc.text(`Fecha de generación: ${new Date().toLocaleDateString()}`, 14, 30);
-            doc.text(`Hora de generación: ${new Date().toLocaleTimeString()}`, 14, 35);
-
-            // Table of purchases
-            autoTable(doc, {
-                startY: 40,
-                head: [['Fecha de compra', 'Tipo', 'Formato', 'Créditos comprados', 'Créditos usados', 'Créditos disponibles', 'Fecha de expiración']],
-                body: purchases.map(p => [
-                    new Date(p.purchase_date).toLocaleDateString(),
-                    formatCreditTranslation(p.credit_type),
-                    p.format_credit,
-                    p.purchase_credits,
-                    p.used_credits,
-                    p.available_credits,
-                    new Date(p.expiration_date).toLocaleDateString()
-                ]),
-            });
-
-            // Footer
-            const pageCount = doc.getNumberOfPages();
-            for (let i = 1; i <= pageCount; i++) {
-                doc.setPage(i);
-                doc.setFontSize(10);
-                doc.setTextColor(150);
-                doc.text('Compras realizadas en www.entrenaencasa.cl', doc.internal.pageSize.width / 2, doc.internal.pageSize.height - 10, { align: 'center' });
-            }
-
-            // Generate and download the PDF
-            const fileName = `${props.student.last_name}_${props.student.first_name}_compras_historicas_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
-            doc.save(fileName);
-
-            toast.success("Reporte de compras generado y descargado exitosamente");
-        } else {
-            toast.warning("El usuario no tiene compras realizadas hasta el momento");
+        if (!response.success) {
+            toast.error(response.message || "Error al generar el reporte de compras");
+            return;
         }
-    } catch (error) {
+        if (response.purchases.length === 0) {
+            toast.warning("El usuario no tiene compras realizadas hasta el momento");
+            return;
+        }
+
+        // Mismo PDF que descarga el estudiante desde su historial de compras.
+        await buildPurchaseReportPdf(response.purchases, {
+            first_name: props.student.first_name,
+            last_name: props.student.last_name,
+            email: props.student.email,
+        });
+        toast.success("Reporte de compras generado y descargado exitosamente");
+    } catch (error: any) {
         console.error("Error al generar el reporte de compras:", error);
-        toast.error("Error al generar el reporte de compras");
+        toast.error(error?.data?.message || "Error al generar el reporte de compras");
     }
 };
 
