@@ -196,6 +196,15 @@
 import { useToast } from "vue-toastification";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import {
+    REPORT_COLORS,
+    REPORT_MARGIN,
+    drawReportFooter,
+    drawReportHeader,
+    reportFileName,
+    reportTableStyles,
+    toChileDate,
+} from "~/composables/reports/usePdfReport";
 
 const toast = useToast();
 const runtimeConfig = useRuntimeConfig();
@@ -383,14 +392,10 @@ const resetPassword = async () => {
     }
 };
 // ---------- Reporte en PDF ----------
-const BRAND: [number, number, number] = [0, 164, 232];
-const TEXT: [number, number, number] = [38, 50, 58];
-const MUTED: [number, number, number] = [102, 112, 122];
+const TEXT = REPORT_COLORS.text;
+const MUTED = REPORT_COLORS.muted;
 const CHIP = { individual: [232, 246, 253], dupla: [238, 246, 221], border: [205, 220, 228] };
 const DUPLA_TAG: [number, number, number] = [92, 112, 10];
-
-// "2026-03-25" -> "25-03-2026"
-const toChileDate = (iso: string) => iso.split("-").reverse().join("-");
 
 const fullName = (s: ReportStudent) => [s.first_name, s.last_name].filter(Boolean).join(" ");
 
@@ -430,66 +435,16 @@ const chipLines = (doc: jsPDF, group: ReportSession["groups"][number], width: nu
     return lines;
 };
 
-const loadLogo = async (): Promise<{ data: string; ratio: number } | null> => {
-    try {
-        const blob = await (await fetch("/logo-horizontal.png")).blob();
-        const data = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-        });
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const i = new Image();
-            i.onload = () => resolve(i);
-            i.onerror = reject;
-            i.src = data;
-        });
-        return { data, ratio: img.height / img.width };
-    } catch {
-        return null; // sin logo el reporte se genera igual
-    }
-};
-
 const buildReportPdf = async (report: ApiResponseReport["data"]) => {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
-    const pageW = doc.internal.pageSize.getWidth();
-    const margin = 14;
-    let y = 14;
-
-    // Cabecera
-    const logo = await loadLogo();
-    if (logo) {
-        doc.addImage(logo.data, "PNG", margin, y, 42, 42 * logo.ratio);
-    }
-    doc.setTextColor(...MUTED);
-    doc.setFontSize(8.5);
-    doc.text(`Emitido el ${new Date().toLocaleString("es-CL", { dateStyle: "long", timeStyle: "short" })}`, pageW - margin, y + 4, { align: "right" });
-    y += logo ? 42 * logo.ratio + 8 : 6;
-
-    doc.setTextColor(...TEXT);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.text("Reporte de sesiones realizadas", margin, y);
-    y += 7;
-
+    const margin = REPORT_MARGIN;
     const { professional } = report;
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    const info: [string, string][] = [
+    const y = await drawReportHeader(doc, "Reporte de sesiones realizadas", [
         ["Profesional", [professional.first_name, professional.last_name].filter(Boolean).join(" ")],
-        ["Título", professional.title ?? ""],
+        ["Título", professional.title],
         ["Correo", professional.email],
         ["Período", `${toChileDate(report.start_date)} al ${toChileDate(report.end_date)}`],
-    ];
-    for (const [label, value] of info.filter(([, v]) => v)) {
-        doc.setFont("helvetica", "bold");
-        doc.text(`${label}:`, margin, y);
-        doc.setFont("helvetica", "normal");
-        doc.text(value, margin + 24, y);
-        y += 5;
-    }
-    y += 3;
+    ]);
 
     // Resumen por tipo de sesión
     autoTable(doc, {
@@ -498,10 +453,7 @@ const buildReportPdf = async (report: ApiResponseReport["data"]) => {
         head: [["Tipo de sesión", "Modalidad", "Sesiones", "Créditos"]],
         body: report.summary.map((r) => [r.type, r.modality, r.sessions, r.credits]),
         foot: [["Total", "", report.total_sessions, report.total_credits]],
-        theme: "grid",
-        styles: { fontSize: 9, textColor: TEXT, cellPadding: 2 },
-        headStyles: { fillColor: BRAND, textColor: 255 },
-        footStyles: { fillColor: [241, 246, 248], textColor: TEXT, fontStyle: "bold" },
+        ...reportTableStyles,
         columnStyles: { 2: { halign: "right", cellWidth: 25 }, 3: { halign: "right", cellWidth: 25 } },
         didParseCell: (data) => {
             if (data.column.index >= 2) data.cell.styles.halign = "right";
@@ -535,11 +487,9 @@ const buildReportPdf = async (report: ApiResponseReport["data"]) => {
             s.credits,
         ]),
         foot: [["", "", "", "", "Total de créditos", report.total_credits]],
-        theme: "grid",
+        ...reportTableStyles,
         rowPageBreak: "avoid",
-        styles: { fontSize: 9, textColor: TEXT, cellPadding: 2, valign: "top" },
-        headStyles: { fillColor: BRAND, textColor: 255 },
-        footStyles: { fillColor: [241, 246, 248], textColor: TEXT, fontStyle: "bold" },
+        styles: { ...reportTableStyles.styles, valign: "top" },
         columnStyles: {
             0: { cellWidth: 8, halign: "right", textColor: MUTED },
             1: { cellWidth: 22 },
@@ -582,19 +532,8 @@ const buildReportPdf = async (report: ApiResponseReport["data"]) => {
         },
     });
 
-    // Pie de página en todas las hojas
-    const pages = doc.getNumberOfPages();
-    for (let p = 1; p <= pages; p++) {
-        doc.setPage(p);
-        doc.setFontSize(8);
-        doc.setTextColor(...MUTED);
-        const footY = doc.internal.pageSize.getHeight() - 8;
-        doc.text("Entrena en Casa · Reporte de sesiones realizadas", margin, footY);
-        doc.text(`Página ${p} de ${pages}`, pageW - margin, footY, { align: "right" });
-    }
-
-    const safe = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w-]+/g, "_");
-    doc.save(`Reporte_${safe(professional.first_name)}_${safe(professional.last_name)}_${report.start_date}_${report.end_date}.pdf`);
+    drawReportFooter(doc, "Reporte de sesiones realizadas");
+    doc.save(reportFileName("Reporte", professional.first_name, professional.last_name, report.start_date, report.end_date));
 };
 
 const generateReport = async () => {
