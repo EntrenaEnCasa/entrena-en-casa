@@ -172,7 +172,7 @@
                             </CommonButton>
                         </div>
                         <div>
-                            <CommonButton class="px-4 py-2" @click="deactivateAccount()">
+                            <CommonButton class="px-4 py-2" @click="runAction('deactivateAccount', deactivateAccount)" :loading="pendingAction === 'deactivateAccount'" :disabled="!!pendingAction">
                                 Continuar
                             </CommonButton>
                         </div>
@@ -187,6 +187,9 @@
 import { useUserStore } from "@/stores/UserStore";
 import { useAuthStore } from "@/stores/AuthStore";
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 
 const runtimeConfig = useRuntimeConfig();
 const toast = useToast();
@@ -354,9 +357,6 @@ const deactivateAccount = async () => {
             toast.success("Perfil desactivado con éxito.");
             setTimeout(() => {
                 logout();
-            }, 500);
-            setTimeout(() => {
-                router.push("/");
             }, 500);
         } else {
             toast.error(response.message);
