@@ -101,9 +101,8 @@ const handleLogin = async () => {
             increment();
             toast.error(response.message);
         }
-    } catch (error) {
+    } catch {
         increment();
-        console.error("Error:", error);
         toast.error("Ocurrió un error al iniciar sesión.");
     } finally {
         loading.value = false;

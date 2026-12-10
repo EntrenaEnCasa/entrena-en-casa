@@ -30,10 +30,7 @@ export default defineEventHandler(async (event) => {
 
     // Validate email and password
     if (!email || !password) {
-        throw createError({
-            statusCode: 400,
-            message: "Faltan datos para iniciar sesión",
-        });
+        return { success: false, message: "Faltan datos para iniciar sesión" };
     }
 
     const config = useRuntimeConfig(event);
@@ -86,11 +83,13 @@ export default defineEventHandler(async (event) => {
                 message: response.message,
             };
         }
-    } catch (error) {
-        console.error("Error al intentar iniciar sesión:", error);
-        throw createError({
-            statusCode: 401,
-            message: "Error al iniciar sesión",
-        });
+    } catch (error: any) {
+        // Queda solo en el log del servidor. Se responde 200 con el mensaje: un 4xx/5xx aparecería
+        // como error en la consola del navegador.
+        console.error("Error al intentar iniciar sesión:", error?.message ?? error);
+        return {
+            success: false,
+            message: String(error?.data?.message ?? "No se pudo conectar con el servidor. Inténtalo nuevamente."),
+        };
     }
 });

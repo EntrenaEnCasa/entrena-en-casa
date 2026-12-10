@@ -30,8 +30,7 @@ export const useCaptcha = (attempts: Ref<number>, maxAttempts: 3) => {
             });
 
             return success;
-        } catch (error) {
-            console.error("Captcha verification failed:", error);
+        } catch {
             return false;
         }
     };

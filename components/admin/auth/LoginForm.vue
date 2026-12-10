@@ -90,8 +90,7 @@ const login = async () => {
         } else {
             toast.error(response.message);
         }
-    } catch (error) {
-        console.log(error);
+    } catch {
         toast.error("Ocurrió un error al iniciar sesión");
     } finally {
         loading.value = false;
