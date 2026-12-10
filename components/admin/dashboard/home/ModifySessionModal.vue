@@ -312,7 +312,11 @@ const {
     locked: availableLocked,
     hint: availableHint,
     reset: resetAvailable,
-} = useAvailableToggle(computed(() => props.sessionInfo?.format ?? ""), validStudentCount);
+} = useAvailableToggle(
+    computed(() => props.sessionInfo?.format ?? ""),
+    validStudentCount,
+    computed(() => props.sessionInfo?.students.length ?? 0),
+);
 
 const addHour = (time: string) => {
     const [hours = 0, minutes = 0] = time.split(":").map(Number);

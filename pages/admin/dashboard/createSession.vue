@@ -343,7 +343,11 @@ const {
     available,
     locked: availableLocked,
     hint: availableHint,
-} = useAvailableToggle(computed(() => sessionInfo.value.format), validStudentCount);
+} = useAvailableToggle(
+    computed(() => sessionInfo.value.format),
+    validStudentCount,
+    computed(() => sessionInfo.value.students.length),
+);
 
 const canCreateSession = computed(() => {
     if (!sessionInfo.value) return false;

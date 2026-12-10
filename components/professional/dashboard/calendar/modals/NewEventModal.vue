@@ -388,6 +388,7 @@ const {
 } = useAvailableToggle(
     computed(() => props.modal.data.manualSession.selectedFormat),
     computed(() => props.modal.data.manualSession.clients.filter((client) => client.is_valid === true).length),
+    computed(() => props.modal.data.manualSession.clients.length),
 );
 watch(available, (value) => (props.modal.data.manualSession.available = value), { immediate: true });
 

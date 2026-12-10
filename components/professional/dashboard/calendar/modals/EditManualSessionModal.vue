@@ -251,6 +251,7 @@ const {
         const originalIds = new Set((props.modal.data.originalClients ?? []).map((client) => client.user_id));
         return props.modal.data.clients.filter((client) => originalIds.has(client.user_id) || client.is_valid === true).length;
     }),
+    computed(() => props.modal.data.clients.length),
 );
 watch(available, (value) => (props.modal.data.available = value), { immediate: true });
 
