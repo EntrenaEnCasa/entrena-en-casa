@@ -390,7 +390,7 @@
                             </CommonButton>
                         </div>
                         <div>
-                            <CommonButton class="px-4 py-2" @click="deleteScheduleSession()">
+                            <CommonButton class="px-4 py-2" @click="runAction('deleteScheduleSession', deleteScheduleSession)" :loading="pendingAction === 'deleteScheduleSession'" :disabled="!!pendingAction">
                                 Si, estoy seguro/a
                             </CommonButton>
                         </div>
@@ -452,6 +452,9 @@
 <script setup lang="ts">
 import { useUserStore } from "~/stores/UserStore";
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 import Modal from "~/components/common/Modal.vue";
 import { on } from "events";
 
@@ -648,7 +651,6 @@ const openModalDelete = () => {
 };
 
 const deleteScheduleSession = async () => {
-    modalDelete.value.closeModal();
     try {
         const cancelSessionEndpoint: string =
             `${runtimeConfig.public.apiBase}/student/cancel-session`;
@@ -674,6 +676,8 @@ const deleteScheduleSession = async () => {
     } catch (error) {
         console.error(error);
         toast.error("Ocurrió un error al eliminar la reserva. Intente más tarde.");
+    } finally {
+        closeDeleteModal();
     }
 };
 const closeDeleteModal = () => {

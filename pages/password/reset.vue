@@ -13,7 +13,7 @@
                     Ingresa tu correo electrónico. Si existe una cuenta asociada a este, recibirás
                     un correo con un link para poder restablecer tu contraseña.
                 </p>
-                <Form class="w-full space-y-5" @submit="sendResetLink" v-slot="{ meta }">
+                <Form class="w-full space-y-5" @submit="runAction('sendResetLink', sendResetLink)" v-slot="{ meta }">
                     <CommonInput
                         label="Correo Electrónico"
                         v-model="formData.email"
@@ -28,6 +28,7 @@
                         class="w-full py-2 font-medium"
                         text-size="xl"
                         :disabled="!meta.valid"
+                        :loading="!!pendingAction"
                     >
                         Enviar correo
                     </CommonButton>
@@ -53,6 +54,9 @@
 </template>
 <script setup>
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 import { useUserStore } from "~/stores/UserStore";
 
 const userStore = useUserStore();

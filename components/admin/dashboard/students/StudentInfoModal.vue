@@ -16,7 +16,7 @@
                                 <p class="text-2xl font-medium text-gray-700" v-else>Sin datos</p>
                             </div>
                             <div class="flex justify-center">
-                                <CommonButton @click="generatePurchaseReport" bg-color="primary"
+                                <CommonButton @click="runAction('report', generatePurchaseReport)" :loading="pendingAction === 'report'" :disabled="!!pendingAction" bg-color="primary"
                                     class="px-4 py-2 text-white">
                                     Generar reporte de compras
                                 </CommonButton>
@@ -32,15 +32,15 @@
                             </div>
                             <div class="flex">
   
-                                <CommonButton @click="disableUser()" bg-color="tertiary"
+                                <CommonButton @click="runAction('disableUser', disableUser)" :loading="pendingAction === 'disableUser'" :disabled="!!pendingAction" bg-color="tertiary"
                                     class="mx-auto mb-5 px-3 py-2 text-white" v-if="student && student.enabled">
                                     Deshabilitar usuario</CommonButton>
-                                <CommonButton @click="enableUser()" bg-color="primary"
+                                <CommonButton @click="runAction('enableUser', enableUser)" :loading="pendingAction === 'enableUser'" :disabled="!!pendingAction" bg-color="primary"
                                     class="mx-auto mb-5 px-3 py-2 text-white" v-else-if="student && !student.enabled">
                                     Habilitar usuario</CommonButton>
 
                                 <!-- Botón para restablecer contraseña -->
-                                <CommonButton @click="resetPassword()" bg-color="secondary"
+                                <CommonButton @click="runAction('resetPassword', resetPassword)" :loading="pendingAction === 'resetPassword'" :disabled="!!pendingAction" bg-color="secondary"
                                     class="mx-auto mb-5 px-3 py-2 text-white">
                                     Restablecer contraseña
                                 </CommonButton>
@@ -179,6 +179,9 @@
 
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 import { buildPurchaseReportPdf, type PurchaseRecord } from "~/composables/reports/usePurchaseReport";
 
 const toast = useToast();

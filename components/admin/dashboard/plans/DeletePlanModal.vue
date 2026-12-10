@@ -8,7 +8,7 @@
                 </div>
                 <div class="flex flex-col-reverse gap-2 p-5 sm:flex-row sm:justify-center">
                     <CommonButton
-                        @click="deletePlan"
+                        @click="runAction('deletePlan', deletePlan)" :loading="pendingAction === 'deletePlan'" :disabled="!!pendingAction"
                         bg-color="tertiary"
                         class="mr-2 rounded-md px-4 py-2"
                     >
@@ -29,6 +29,9 @@
 </template>
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 const toast = useToast();
 const runtimeConfig = useRuntimeConfig();
 

@@ -245,7 +245,8 @@
         <ProfessionalDashboardProfileEditProfileModal
             ref="editProfileModal"
             :profileData="profileData"
-            @save="saveProfileChanges"
+            :saving="pendingAction === 'saveProfile'"
+            @save="(updates) => runAction('saveProfile', () => saveProfileChanges(updates))"
         />
         
         <ProfessionalDashboardProfilePhotoUploadModal
@@ -267,6 +268,9 @@ import { useUserStore } from "~/stores/UserStore";
 import { useMapInteraction } from "~/composables/maps/useMapInteraction";
 import { useGeocoding } from "~/composables/maps/useGeocoding";
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 
 // Types
 interface CoverageRange {

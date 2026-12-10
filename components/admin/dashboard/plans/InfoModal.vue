@@ -107,7 +107,7 @@
                             >Borrar plan</CommonButton
                         >
                         <CommonButton
-                            @click="updatePlan"
+                            @click="runAction('updatePlan', updatePlan)" :loading="pendingAction === 'updatePlan'" :disabled="!!pendingAction"
                             bg-color="primary"
                             class="rounded-lg px-4 py-2 font-medium text-white outline"
                             >Modificar plan
@@ -122,6 +122,9 @@
 
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 
 const plan_id = ref<number | null>(null);
 const deletePlanModal = ref<Modal | null>(null);

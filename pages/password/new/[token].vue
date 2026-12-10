@@ -10,7 +10,7 @@
             >
                 <h1 class="text-center text-2xl font-bold">Restablece tu contraseña</h1>
 
-                <Form class="w-full space-y-5" @submit="resetPassword" v-slot="{ meta }">
+                <Form class="w-full space-y-5" @submit="runAction('resetPassword', resetPassword)" v-slot="{ meta }">
                     <CommonInput
                         label="Contraseña"
                         v-model="formData.password"
@@ -35,6 +35,7 @@
                         class="w-full py-2 font-medium"
                         text-size="xl"
                         :disabled="!meta.valid"
+                        :loading="!!pendingAction"
                     >
                         Confirmar Contraseña
                     </CommonButton>
@@ -84,6 +85,9 @@
 </template>
 <script setup>
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 const toast = useToast();
 const router = useRouter();
 const route = useRoute();

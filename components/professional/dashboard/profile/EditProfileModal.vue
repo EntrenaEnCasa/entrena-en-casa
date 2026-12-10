@@ -73,7 +73,7 @@
             <CommonButton @click="closeModal" class="bg-tertiary px-5 py-2">
                 Cancelar
             </CommonButton>
-            <CommonButton @click="saveChanges" class="px-5 py-2">
+            <CommonButton @click="saveChanges" :loading="saving" class="px-5 py-2">
                 Guardar Cambios
             </CommonButton>
         </div>
@@ -85,6 +85,10 @@ const props = defineProps({
     profileData: {
         type: Object,
         required: true
+    },
+    saving: {
+        type: Boolean,
+        default: false
     }
 });
 
@@ -126,8 +130,8 @@ const closeModal = () => {
 const saveChanges = () => {
     // Remove email from updates (email is updated through a separate endpoint)
     const { email, ...updates } = editData;
+    // El padre cierra la ventana si el guardado resulta; si falla, queda abierta con lo escrito.
     emit('save', updates);
-    closeModal();
 };
 
 defineExpose({

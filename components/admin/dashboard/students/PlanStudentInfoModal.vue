@@ -241,7 +241,7 @@
                                     </CommonButton>
                                 </div>
                                 <div>
-                                    <CommonButton class="px-4 py-2 bg-secondary" @click="deletePurchase()">
+                                    <CommonButton bg-color="secondary" class="px-4 py-2" @click="runAction('deletePurchase', deletePurchase)" :loading="pendingAction === 'deletePurchase'" :disabled="!!pendingAction">
                                         Si, estoy seguro/a
                                     </CommonButton>
                                 </div>
@@ -254,6 +254,9 @@
 </template>
 <script setup lang="ts">
 import { useToast } from 'vue-toastification'
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 const modal = ref<Modal | null>(null);
 const deleteTransaction = ref(0);
 const runtimeConfig = useRuntimeConfig();

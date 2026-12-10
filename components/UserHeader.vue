@@ -73,10 +73,11 @@
                                         Soporte</routerLink>
                                 </li> -->
                                 <li>
-                                    <button @click="logout"
-                                        class="w-full px-4 py-2 text-start text-sm text-gray-700 hover:bg-gray-100"
+                                    <button @click="runAction('logout', logout)" :disabled="!!pendingAction"
+                                        class="w-full px-4 py-2 text-start text-sm text-gray-700 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
                                         role="menuitem">
                                         Cerrar sesión
+                                        <Icon v-if="pendingAction" name="fa6-solid:circle-notch" class="ml-1 animate-spin" />
                                     </button>
                                 </li>
                             </ul>
@@ -92,6 +93,9 @@
 import { useAuthStore } from "~/stores/AuthStore";
 import { useUserStore } from "~/stores/UserStore";
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 
 const router = useRouter();
 const authStore = useAuthStore();

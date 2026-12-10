@@ -262,7 +262,7 @@
                         <CommonButton bg-color="tertiary" class="px-4 py-2" @click="closeModal()">
                             Cancelar
                         </CommonButton>
-                        <CommonButton class="px-4 py-2" @click="addPlan">Confirmar</CommonButton>
+                        <CommonButton class="px-4 py-2" :loading="addPlanLoading" @click="addPlan">Confirmar</CommonButton>
                     </div>
                 </div>
             </CommonModal>
@@ -524,6 +524,8 @@ const getPlans = async () => {
 };
 
 const addPlan = async () => {
+    if (addPlanLoading.value) return;
+
     // Validar que si es plan dupla, debe haber un segundo estudiante
     if (isDuplaPlan.value && !searchTerm.value.trim() && !secondStudent.value) {
         toast.error("Debes ingresar el correo electrónico del segundo estudiante");

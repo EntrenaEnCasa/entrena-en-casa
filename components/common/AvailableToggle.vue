@@ -6,7 +6,7 @@
             <button
                 type="button"
                 class="relative h-6 w-11 shrink-0 rounded-full p-1 transition-colors"
-                :class="[modelValue ? 'bg-secondary' : 'bg-primary', disabled ? 'cursor-not-allowed' : 'cursor-pointer']"
+                :class="[modelValue ? 'bg-primary' : 'bg-gray-300', disabled ? 'cursor-not-allowed' : 'cursor-pointer']"
                 :disabled="disabled"
                 :aria-pressed="modelValue"
                 aria-label="Admitir más estudiantes"

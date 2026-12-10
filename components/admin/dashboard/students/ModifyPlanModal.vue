@@ -380,7 +380,7 @@
                         <CommonButton bg-color="tertiary" class="px-4 py-2" @click="closeModal()">
                             Cancelar
                         </CommonButton>
-                        <CommonButton class="px-4 py-2" @click="modifyPlan()">
+                        <CommonButton class="px-4 py-2" :loading="modifyPlanLoading" @click="modifyPlan()">
                             Continuar
                         </CommonButton>
                     </div>
@@ -613,6 +613,7 @@ const removePartner = () => {
 };
 
 const modifyPlan = async () => {
+    if (modifyPlanLoading.value) return;
     modifyPlanLoading.value = true;
     const planId = props.plan?.transaction_id ?? 0;
     const previousPartner = currentPartnerEmail.value;

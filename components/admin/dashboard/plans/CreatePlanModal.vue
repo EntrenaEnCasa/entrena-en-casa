@@ -100,7 +100,7 @@
                     </form>
                     <div class="mt-5 flex justify-center gap-4">
                         <CommonButton
-                            @click="createPlan"
+                            @click="runAction('createPlan', createPlan)" :loading="pendingAction === 'createPlan'" :disabled="!!pendingAction"
                             bg-color="primary"
                             class="rounded-lg px-4 py-2 font-medium text-white outline"
                             >Crear plan
@@ -115,6 +115,9 @@
 
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 
 const plan_id = ref<number | null>(null);
 

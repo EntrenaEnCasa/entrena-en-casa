@@ -24,7 +24,7 @@
                             placeholder="Tu nombre" />
                         <CommonInput v-model="giftData.sender_email" name="sender_email" label="Tu correo electrónico"
                             placeholder="Tu correo electrónico" />
-                        <CommonButton @click="handleGiftPlan()" class="w-full bg-secondary px-4 py-2"
+                        <CommonButton @click="runAction('giftPlan', handleGiftPlan)" :loading="pendingAction === 'giftPlan'" :disabled="!!pendingAction" bg-color="secondary" class="w-full px-4 py-2"
                             rounded-size="full">
                             Regalar plan
                         </CommonButton>
@@ -36,6 +36,9 @@
 </template>
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 import { useGiftStore } from "~/stores/GiftStore";
 
 interface GetPlanResponse {
@@ -179,6 +182,8 @@ const handleGiftPlan = async () => {
         giftStore.setGiftTransaction(giftData.value);
         // Redirect to the payment URL
         await navigateTo(checkoutResponse.url, { external: true });
+        // El botón sigue bloqueado mientras el navegador carga Flow, para no crear otra orden de pago.
+        await new Promise((resolve) => setTimeout(resolve, 10000));
     } else {
         console.error("Error al crear el pago del regalo. Intentalo nuevamente.", checkoutResponse.message);
         toast.error("Error al crear el pago del regalo. Intentalo nuevamente.");

@@ -27,28 +27,28 @@
                             </div>
                             <div class="flex">
 
-                                <CommonButton @click="disableUser()" bg-color="tertiary"
+                                <CommonButton @click="runAction('disableUser', disableUser)" :loading="pendingAction === 'disableUser'" :disabled="!!pendingAction" bg-color="tertiary"
                                     class="mx-auto  px-3 py-2 text-white"
                                     v-if="professional && professional.enabled">
                                     Deshabilitar usuario</CommonButton>
                                 
-                                <CommonButton @click="enableUser()" bg-color="primary"
+                                <CommonButton @click="runAction('enableUser', enableUser)" :loading="pendingAction === 'enableUser'" :disabled="!!pendingAction" bg-color="primary"
                                     class="mx-auto  px-3 py-2 text-white"
                                     v-else-if="professional && !professional.enabled">
                                     Habilitar usuario</CommonButton>
                                 <!-- Botón para restablecer contraseña -->
-                                <CommonButton @click="resetPassword()" bg-color="secondary"
+                                <CommonButton @click="runAction('resetPassword', resetPassword)" :loading="pendingAction === 'resetPassword'" :disabled="!!pendingAction" bg-color="secondary"
                                     class="mx-auto  px-3 py-2 text-white">
                                     Restablecer contraseña
                                 </CommonButton>
                             </div>
 
                             <div class=" flex justify-center">
-                                <CommonButton @click="toggleVisibility()" bg-color="secondary"
+                                <CommonButton @click="runAction('toggleVisibility', toggleVisibility)" :loading="pendingAction === 'toggleVisibility'" :disabled="!!pendingAction" bg-color="secondary"
                                     class="mx-auto  px-3 py-2 text-white"
                                     v-if="professional && !professional.visibility">
                                     Hacer visible en Inicio</CommonButton>
-                                <CommonButton @click="toggleVisibility()" bg-color="tertiary"
+                                <CommonButton @click="runAction('toggleVisibility', toggleVisibility)" :loading="pendingAction === 'toggleVisibility'" :disabled="!!pendingAction" bg-color="tertiary"
                                     class="mx-auto  px-3 py-2 text-white"
                                     v-else-if="professional && professional.visibility">
                                     Hacer no visible en Inicio</CommonButton>
@@ -181,7 +181,7 @@
                             class="block w-full px-3 py-2 text-white">
                             Cancelar
                         </CommonButton>
-                        <CommonButton @click="generateReport" bg-color="primary"
+                        <CommonButton @click="runAction('report', generateReport)" :loading="pendingAction === 'report'" :disabled="!!pendingAction" bg-color="primary"
                             class="block w-full px-3 py-2 text-white">
                             Generar y Descargar Reporte
                         </CommonButton>
@@ -194,6 +194,9 @@
 
 <script setup lang="ts">
 import { useToast } from "vue-toastification";
+import { useActionLock } from "~/composables/actions/useActionLock";
+
+const { pendingAction, runAction } = useActionLock();
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
